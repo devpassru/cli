@@ -1,0 +1,40 @@
+{
+  "name": "runport",
+  "version": "0.1.0",
+  "description": "Официальный CLI для SSH-туннелей, логов вебхуков и визуального ревью на RunPort",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "runport": "bin.js"
+  },
+  "files": [
+    "bin.js",
+    "README.md"
+  ],
+  "keywords": [
+    "runport",
+    "devpass",
+    "tunnel",
+    "ssh",
+    "localhost",
+    "webhook",
+    "review",
+    "cli"
+  ],
+  "homepage": "https://runport.ru",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devpassru/cli.git",
+    "directory": "packages/runport-cli"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@devpass/runport": "^0.1.0"
+  }
+}

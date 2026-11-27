@@ -2,17 +2,19 @@
 
 Официальный CLI для мгновенных SSH-туннелей, логов вебхуков и визуального ревью на [RunPort](https://runport.ru).
 
+Доступен в npm как `@devpass/runport` и под коротким именем `runport`.
+
 ## Быстрый старт
 
 ```bash
 # 1. Авторизация через браузер (единая для всех CLI DevPass)
-npx @devpass/runport login
+npx runport login
 
 # 2. Добавить локальный SSH-ключ в аккаунт RunPort
-npx @devpass/runport keys add
+npx runport keys add
 
 # 3. Открыть HTTPS-туннель на localhost:3000
-npx @devpass/runport 3000
+npx runport 3000
 ```
 
 ## Основные команды

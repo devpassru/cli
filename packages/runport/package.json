@@ -4,6 +4,9 @@
   "description": "Официальный CLI для SSH-туннелей, логов вебхуков и визуального ревью на RunPort",
   "license": "MIT",
   "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
   "bin": {
     "runport": "dist/index.js"
   },

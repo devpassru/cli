@@ -73,3 +73,16 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public --provenance
+
+      - name: Publish unscoped runport alias
+        if: steps.pkg.outputs.dir == 'packages/runport'
+        working-directory: packages/runport-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          ALIAS_VERSION=$(node -p "require('./package.json').version")
+          if [ "$ALIAS_VERSION" != "${{ steps.pkg.outputs.version }}" ]; then
+            echo "Alias version (${ALIAS_VERSION}) does not match @devpass/runport version (${{ steps.pkg.outputs.version }})"
+            exit 1
+          fi
+          npm publish --access public --provenance
