@@ -12,7 +12,7 @@
       },
     },
     "packages/cli": {
-      "name": "@devpass/cli",
+      "name": "devpass",
       "version": "0.1.0",
       "bin": {
         "devpass": "dist/index.js",
@@ -24,16 +24,6 @@
     "packages/core": {
       "name": "@devpass/cli-core",
       "version": "0.1.0",
-    },
-    "packages/devpass-cli": {
-      "name": "devpass",
-      "version": "0.1.0",
-      "bin": {
-        "devpass": "bin.js",
-      },
-      "dependencies": {
-        "@devpass/cli": "^0.1.0",
-      },
     },
     "packages/rundeploy": {
       "name": "@devpass/rundeploy",
@@ -89,8 +79,6 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.8", "", { "os": "win32", "cpu": "x64" }, "sha512-cD6HvGczZUiAYsY8s2TxxXj2AHFzEdMomvVJfEjzOjBM45nGqIDfBpbtvwGQzDCN8X2yKKk9u1jnDZisT2nxIg=="],
 
-    "@devpass/cli": ["@devpass/cli@workspace:packages/cli"],
-
     "@devpass/cli-core": ["@devpass/cli-core@workspace:packages/core"],
 
     "@devpass/rundeploy": ["@devpass/rundeploy@workspace:packages/rundeploy"],
@@ -103,7 +91,7 @@
 
     "bun-types": ["bun-types@1.4.4", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-yjrJh5oGX7mMPKGd19YXyIjmEuj4G4zNC30bs7PM9Az7NQ3ndF3j6hbeRdvJTRQEhJ/FYQwW0a2moweEi2hMxQ=="],
 
-    "devpass": ["devpass@workspace:packages/devpass-cli"],
+    "devpass": ["devpass@workspace:packages/cli"],
 
     "runport": ["runport@workspace:packages/runport-cli"],
 

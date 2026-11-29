@@ -1,5 +1,5 @@
 {
-  "name": "@devpass/cli",
+  "name": "devpass",
   "version": "0.1.0",
   "description": "Официальный единый CLI экосистемы DevPass (devpass.ru) — вход и быстрая настройка Claude Code и сервисов RunGate",
   "license": "MIT",

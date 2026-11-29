@@ -1,8 +1,8 @@
-# @devpass/cli (`devpass`)
+# devpass
 
 Официальный единый CLI экосистемы [DevPass](https://devpass.ru).
 
-Доступен в npm как `devpass` и `@devpass/cli`. Использует общую авторизацию DevPass (`~/.config/devpass/credentials.json`) вместе с `runport` и `rundeploy`.
+Использует общую авторизацию DevPass (`~/.config/devpass/credentials.json`) вместе с `runport` и `rundeploy`.
 
 ## Настройка Claude Code одной командой
 
