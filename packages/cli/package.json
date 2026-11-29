@@ -1,0 +1,47 @@
+{
+  "name": "@devpass/cli",
+  "version": "0.1.0",
+  "description": "Официальный единый CLI экосистемы DevPass (devpass.ru) — вход и быстрая настройка Claude Code и сервисов RunGate",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "bin": {
+    "devpass": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "devpass",
+    "rungate",
+    "claude-code",
+    "claude",
+    "anthropic",
+    "ai",
+    "cli"
+  ],
+  "homepage": "https://devpass.ru",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/devpassru/cli.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@devpass/cli-core": "workspace:*"
+  },
+  "scripts": {
+    "build": "bun build src/index.ts --outfile dist/index.js --target node --format esm && chmod +x dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "bun run build"
+  }
+}

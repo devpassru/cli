@@ -86,3 +86,16 @@ jobs:
             exit 1
           fi
           npm publish --access public --provenance
+
+      - name: Publish unscoped devpass alias
+        if: steps.pkg.outputs.dir == 'packages/cli'
+        working-directory: packages/devpass-cli
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          ALIAS_VERSION=$(node -p "require('./package.json').version")
+          if [ "$ALIAS_VERSION" != "${{ steps.pkg.outputs.version }}" ]; then
+            echo "Alias version (${ALIAS_VERSION}) does not match @devpass/cli version (${{ steps.pkg.outputs.version }})"
+            exit 1
+          fi
+          npm publish --access public --provenance

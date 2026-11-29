@@ -8,6 +8,7 @@
 
 | Пакет                               | Описание                                                                                    | Запуск                                           |
 | ----------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| [`cli`](./packages/cli)             | Единый CLI DevPass: вход и настройка Claude Code (RunGate) одной командой                   | `npx devpass claude` / `npx @devpass/cli claude` |
 | [`rundeploy`](./packages/rundeploy) | Деплой статики, SPA, Mini Apps и serverless-функций на [RunDeploy](https://rundeploy.ru)    | `npx @devpass/rundeploy ./dist`                  |
 | [`runport`](./packages/runport)     | SSH-туннели на localhost, логи вебхуков и визуальное ревью на [RunPort](https://runport.ru) | `npx runport 3000` / `npx @devpass/runport 3000` |
 
