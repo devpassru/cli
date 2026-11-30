@@ -82,9 +82,9 @@ describe("@devpass/cli commands", () => {
             subscription: state.subscriptionActive
               ? {
                   planId: "pro",
-                  planName: "Max 5x",
+                  planName: "Max",
                   subtitle: "5× лимит",
-                  priceMonthlyRub: 6990,
+                  priceMonthlyRub: 9990,
                   status: "active",
                   active: true,
                   expired: false,
@@ -257,7 +257,7 @@ describe("@devpass/cli commands", () => {
 
     expect(res.status).toBe(0);
     expect(res.stdout).toContain("Claude Code настроен");
-    expect(res.stdout).toContain("Max 5x");
+    expect(res.stdout).toContain("Max");
 
     const settings = JSON.parse(
       await readFile(join(homeDir, ".claude", "settings.json"), "utf8"),
@@ -284,7 +284,7 @@ describe("@devpass/cli commands", () => {
     };
     expect(parsed.ok).toBe(true);
     expect(parsed.mode).toBe("subscription");
-    expect(parsed.plan).toBe("Max 5x");
+    expect(parsed.plan).toBe("Max");
     expect(parsed.baseUrl).toBe("https://app.rungate.ru/api/claude-code/proxy");
   });
 
@@ -325,7 +325,7 @@ describe("@devpass/cli commands", () => {
     const statusRes = await runCli(["claude", "status", "--api-url", apiUrl], env);
     expect(statusRes.status).toBe(0);
     expect(statusRes.stdout).toContain("Подписка RunGate Claude Code");
-    expect(statusRes.stdout).toContain("Подписка Max 5x");
+    expect(statusRes.stdout).toContain("Подписка Max");
 
     const regenRes = await runCli(["claude", "regenerate", "--api-url", apiUrl], env);
     expect(regenRes.status).toBe(0);
