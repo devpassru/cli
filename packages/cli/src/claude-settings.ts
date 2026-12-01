@@ -74,9 +74,12 @@ async function writeJsonObject(filePath: string, data: Record<string, unknown>):
   await chmod(filePath, 0o600).catch(() => undefined);
 }
 
+export const DEFAULT_HAIKU_MODEL = "claude-haiku-5-5";
+
 export interface ApplyClaudeCodeConfigParams extends ClaudePathOptions {
   baseUrl: string;
   authToken: string;
+  haikuModel?: string;
   skipOnboarding?: boolean;
   dryRun?: boolean;
 }
@@ -108,6 +111,7 @@ export async function applyClaudeCodeConfig(
 
   existingEnv.ANTHROPIC_BASE_URL = baseUrl;
   existingEnv.ANTHROPIC_AUTH_TOKEN = authToken;
+  existingEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL = (params.haikuModel || DEFAULT_HAIKU_MODEL).trim();
 
   const nextSettings: Record<string, unknown> = {
     ...settingsData,
@@ -202,7 +206,11 @@ export async function resetClaudeCodeConfig(
   const nextEnv = { ...data.env };
   const removedKeys: string[] = [];
 
-  for (const key of ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]) {
+  for (const key of [
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  ]) {
     if (key in nextEnv) {
       delete nextEnv[key];
       removedKeys.push(key);

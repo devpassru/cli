@@ -264,6 +264,7 @@ describe("@devpass/cli commands", () => {
     ) as { env: Record<string, string> };
     expect(settings.env.ANTHROPIC_BASE_URL).toBe("https://app.rungate.ru/api/claude-code/proxy");
     expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-rg-cc-initial-key-123456");
+    expect(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
 
     const stateJson = JSON.parse(
       await readFile(join(homeDir, ".claude", ".claude.json"), "utf8"),
@@ -315,6 +316,7 @@ describe("@devpass/cli commands", () => {
     ) as { env: Record<string, string> };
     expect(settings.env.ANTHROPIC_BASE_URL).toBe("https://api.rungate.ru");
     expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-rg-live-gateway-secret-777");
+    expect(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
   });
 
   it("supports status, regenerate, and reset subcommands", async () => {
@@ -335,6 +337,7 @@ describe("@devpass/cli commands", () => {
       await readFile(join(homeDir, ".claude", "settings.json"), "utf8"),
     ) as { env: Record<string, string> };
     expect(settingsAfterRegen.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-rg-cc-rotated-key-654321");
+    expect(settingsAfterRegen.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
 
     const resetRes = await runCli(["claude", "reset"], env);
     expect(resetRes.status).toBe(0);
@@ -356,5 +359,6 @@ describe("@devpass/cli commands", () => {
     ) as { env: Record<string, string> };
     expect(settings.env.ANTHROPIC_BASE_URL).toBe("https://app.rungate.ru/api/claude-code/proxy");
     expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-rg-cc-manual-999");
+    expect(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
   });
 });

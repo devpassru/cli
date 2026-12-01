@@ -50,6 +50,7 @@ describe("claude-settings", () => {
       env: {
         ANTHROPIC_BASE_URL: "https://app.rungate.ru/api/claude-code/proxy",
         ANTHROPIC_AUTH_TOKEN: "sk-rg-cc-secret123456",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
       },
     });
 
@@ -106,6 +107,7 @@ describe("claude-settings", () => {
       CUSTOM_VAR: "keep-me",
       ANTHROPIC_BASE_URL: "https://api.rungate.ru",
       ANTHROPIC_AUTH_TOKEN: "sk-rg-live-newkey1234",
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
     });
 
     const state = JSON.parse(await readFile(res.statePath, "utf8")) as Record<string, unknown>;
@@ -160,7 +162,11 @@ describe("claude-settings", () => {
 
     const reset1 = await resetClaudeCodeConfig({ homeDir });
     expect(reset1.changed).toBe(true);
-    expect(reset1.removedKeys).toEqual(["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]);
+    expect(reset1.removedKeys).toEqual([
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    ]);
 
     const after1 = JSON.parse(await readFile(reset1.settingsPath, "utf8")) as Record<
       string,
