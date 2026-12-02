@@ -8,7 +8,7 @@ import { type McpFlags, runMcpCommand } from "./commands/mcp.js";
 import type { CommonFlags } from "./context.js";
 import { isInteractiveTty, promptSelect } from "./prompts.js";
 
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 
 function printHelp(): void {
   console.log(`${c.bold("devpass")} v${VERSION} — единый CLI экосистемы DevPass (https://devpass.ru)
@@ -39,6 +39,7 @@ ${c.bold("Опции команды claude:")}
       --open             Перезапустить Claude Desktop после настройки
       --no-open          Не перезапускать Claude Desktop при переключении 1P/3P
       --no-onboarding    Не изменять ~/.claude.json (флаг hasCompletedOnboarding)
+      --no-statusline    Не добавлять строку лимитов 5ч/7д (statusLine) в settings.json
       --dry-run          Показать результат без изменения локальных файлов
 
 ${c.bold("Опции команды mcp:")}
@@ -179,6 +180,7 @@ async function main(): Promise<void> {
       open: { type: "boolean" },
       "no-open": { type: "boolean" },
       "no-onboarding": { type: "boolean" },
+      "no-statusline": { type: "boolean" },
       "dry-run": { type: "boolean" },
       client: { type: "string", short: "c" },
       all: { type: "boolean" },
@@ -226,6 +228,7 @@ async function main(): Promise<void> {
     open: Boolean(values.open),
     noOpen: Boolean(values["no-open"]),
     noOnboarding: Boolean(values["no-onboarding"]),
+    noStatusline: Boolean(values["no-statusline"]),
     dryRun: Boolean(values["dry-run"]),
   };
 

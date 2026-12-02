@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   applyClaudeCodeConfig,
   getClaudeSettingsPath,
   getClaudeStatePath,
+  getClaudeStatusLinePath,
   readClaudeCodeConfig,
   resetClaudeCodeConfig,
 } from "../src/claude-settings.js";
@@ -45,12 +49,20 @@ describe("claude-settings", () => {
     expect(res.settingsPath).toBe(join(homeDir, ".claude", "settings.json"));
     expect(res.statePath).toBe(join(homeDir, ".claude.json"));
 
+    expect(res.updatedStatusLine).toBe(true);
+    expect(res.statusLinePath).toBe(getClaudeStatusLinePath({ homeDir }));
+
     const settingsRaw = await readFile(res.settingsPath, "utf8");
     expect(JSON.parse(settingsRaw)).toEqual({
       env: {
         ANTHROPIC_BASE_URL: "https://app.rungate.ru/api/claude-code/proxy",
         ANTHROPIC_AUTH_TOKEN: "sk-rg-cc-secret123456",
         ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5",
+      },
+      statusLine: {
+        type: "command",
+        command: `node "${getClaudeStatusLinePath({ homeDir })}"`,
+        refreshInterval: 30,
       },
     });
 
@@ -166,7 +178,9 @@ describe("claude-settings", () => {
       "ANTHROPIC_BASE_URL",
       "ANTHROPIC_AUTH_TOKEN",
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+      "statusLine",
     ]);
+    await expect(readFile(getClaudeStatusLinePath({ homeDir }), "utf8")).rejects.toThrow();
 
     const after1 = JSON.parse(await readFile(reset1.settingsPath, "utf8")) as Record<
       string,
@@ -213,5 +227,119 @@ describe("claude-settings", () => {
     const local = await readClaudeCodeConfig();
     expect(local.baseUrl).toBe("https://app.rungate.ru/api/claude-code/proxy");
     expect(local.authToken).toBe("sk-rg-cc-customdir");
+  });
+
+  it("preserves custom user statusLine and skips installation when skipStatusLine is true", async () => {
+    const homeDir = await makeTempHome();
+    const claudeDir = join(homeDir, ".claude");
+    await mkdir(claudeDir, { recursive: true });
+    await writeFile(
+      join(claudeDir, "settings.json"),
+      JSON.stringify({
+        statusLine: { type: "command", command: "echo custom" },
+      }),
+    );
+
+    const res = await applyClaudeCodeConfig({
+      homeDir,
+      baseUrl: "https://app.rungate.ru/api/claude-code/proxy",
+      authToken: "sk-rg-cc-keep-custom",
+    });
+    expect(res.updatedStatusLine).toBe(false);
+
+    const settings = JSON.parse(await readFile(res.settingsPath, "utf8")) as {
+      statusLine: { command: string };
+    };
+    expect(settings.statusLine.command).toBe("echo custom");
+
+    const homeDir2 = await makeTempHome();
+    const resSkip = await applyClaudeCodeConfig({
+      homeDir: homeDir2,
+      baseUrl: "https://app.rungate.ru/api/claude-code/proxy",
+      authToken: "sk-rg-cc-skip",
+      skipStatusLine: true,
+    });
+    expect(resSkip.updatedStatusLine).toBe(false);
+    const settings2 = JSON.parse(await readFile(resSkip.settingsPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(settings2.statusLine).toBeUndefined();
+  });
+
+  it("executes generated rungate-statusline.mjs against /v1/usage and formats 5h/7d output", async () => {
+    const homeDir = await makeTempHome();
+    const reset5hIso = new Date(Date.now() + 90 * 60 * 1000).toISOString();
+    const server = createServer((req, res) => {
+      if (
+        req.url === "/api/claude-code/proxy/v1/usage" &&
+        req.headers.authorization === "Bearer sk-rg-cc-status-test"
+      ) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            plan: { id: "pro", name: "Max" },
+            billingMode: "window",
+            exceeded: false,
+            windows: {
+              window5h: { percent: 42.3, resetAt: reset5hIso },
+              window7d: { percent: 18.7, resetAt: reset5hIso },
+            },
+            bonusCredits: { remainingRub: 1000 },
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const proxyUrl = `http://127.0.0.1:${port}/api/claude-code/proxy`;
+      const res = await applyClaudeCodeConfig({
+        homeDir,
+        baseUrl: proxyUrl,
+        authToken: "sk-rg-cc-status-test",
+      });
+      expect(res.statusLinePath).toBeTruthy();
+
+      const nodeBin = Bun.which("node") || "node";
+      const stdout = await new Promise<string>((resolveOut, rejectOut) => {
+        const child = spawn(nodeBin, [res.statusLinePath as string], {
+          env: { ...process.env, HOME: homeDir },
+        });
+        let out = "";
+        let err = "";
+        child.stdout.on("data", (d) => {
+          out += d.toString();
+        });
+        child.stderr.on("data", (d) => {
+          err += d.toString();
+        });
+        child.on("close", (code) => {
+          if (code === 0) resolveOut(out);
+          else rejectOut(new Error(`exit ${code}: ${err}`));
+        });
+        child.stdin.write(
+          JSON.stringify({
+            model: { display_name: "Sonnet 5.5" },
+            context_window: { used_percentage: 34 },
+          }),
+        );
+        child.stdin.end();
+      });
+
+      const plain = Bun.stripANSI(stdout);
+      expect(plain).toContain("Sonnet 5.5");
+      expect(plain).toContain("ctx 34%");
+      expect(plain).toContain("RunGate Max");
+      expect(plain).toContain("5ч: 42%");
+      expect(plain).toContain("7д: 19%");
+    } finally {
+      server.close();
+    }
   });
 });

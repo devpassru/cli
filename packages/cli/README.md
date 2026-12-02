@@ -21,7 +21,7 @@ npx devpass claude
 1. Если вы ещё не вошли в DevPass — открывает браузерный вход на `id.devpass.ru`.
 2. Получает ваш персональный ключ подписки RunGate Claude Code (`sk-rg-cc-...`).
 3. Если на компьютере установлен **Claude Desktop**, предлагает выбрать: настроить **Claude Code CLI**, **Claude Desktop (3P)** или оба.
-4. Для CLI аккуратно добавляет `ANTHROPIC_BASE_URL` и `ANTHROPIC_AUTH_TOKEN` в `~/.claude/settings.json` и выставляет `hasCompletedOnboarding: true` в `~/.claude.json`.
+4. Для CLI аккуратно добавляет `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` и статус-бар лимитов `statusLine` (5ч/7д в нижней строке Claude Code) в `~/.claude/settings.json` и выставляет `hasCompletedOnboarding: true` в `~/.claude.json`.
 5. Для **Claude Desktop (3P)** создаёт профиль в `Claude-3p/configLibrary/` и включает `deploymentMode: "3p"` в `Claude-3p/claude_desktop_config.json` (не затрагивая обычный аккаунт `claude.ai` в папке `Claude/`).
 
 ### Подкоманды и опции

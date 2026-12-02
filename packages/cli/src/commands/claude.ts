@@ -37,6 +37,7 @@ export interface ClaudeFlags extends CommonFlags {
   key?: string;
   baseUrl?: string;
   noOnboarding?: boolean;
+  noStatusline?: boolean;
   dryRun?: boolean;
   cli?: boolean;
   desktop?: boolean;
@@ -185,6 +186,7 @@ async function applyTargets(params: {
         baseUrl: params.baseUrl,
         authToken: params.apiKey,
         skipOnboarding: params.flags.noOnboarding,
+        skipStatusLine: params.flags.noStatusline,
         dryRun: params.flags.dryRun,
       })
     : null;
@@ -212,6 +214,9 @@ async function printPostSetupDetails(params: {
 
   if (cliResult) {
     console.log(`  CLI конфиг: ${c.dim(cliResult.settingsPath)}`);
+    if (cliResult.updatedStatusLine && cliResult.statusLinePath) {
+      console.log(c.dim(`  Статус-бар 5ч/7д: ${cliResult.statusLinePath}`));
+    }
     if (cliResult.updatedOnboarding) {
       console.log(c.dim(`  Онбординг пропущен (${cliResult.statePath})`));
     }
@@ -757,6 +762,7 @@ async function runClaudeRegenerate(flags: ClaudeFlags): Promise<void> {
     baseUrl,
     authToken: regenerated.apiKey,
     skipOnboarding: flags.noOnboarding,
+    skipStatusLine: flags.noStatusline,
     dryRun: flags.dryRun,
   });
 
