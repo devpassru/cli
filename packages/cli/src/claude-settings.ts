@@ -66,7 +66,10 @@ export async function readJsonObject(
   return { exists: true, data: parsed };
 }
 
-async function writeJsonObject(filePath: string, data: Record<string, unknown>): Promise<void> {
+export async function writeJsonObject(
+  filePath: string,
+  data: Record<string, unknown>,
+): Promise<void> {
   const dir = dirname(filePath);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const content = `${JSON.stringify(data, null, 2)}\n`;

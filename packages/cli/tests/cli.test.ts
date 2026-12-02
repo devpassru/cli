@@ -234,10 +234,12 @@ describe("@devpass/cli commands", () => {
   async function runCli(
     args: string[],
     env: Record<string, string | undefined>,
+    cwd?: string,
   ): Promise<CliRunResult> {
     try {
       const { stdout, stderr } = await execFileAsync("node", [DIST_BIN, ...args], {
         env,
+        cwd,
         encoding: "utf8",
       });
       return { status: 0, stdout, stderr };
@@ -360,5 +362,93 @@ describe("@devpass/cli commands", () => {
     expect(settings.env.ANTHROPIC_BASE_URL).toBe("https://app.rungate.ru/api/claude-code/proxy");
     expect(settings.env.ANTHROPIC_AUTH_TOKEN).toBe("sk-rg-cc-manual-999");
     expect(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
+  });
+
+  it("configures MCP clients for user scope, checks status, and removes config", async () => {
+    const { homeDir, env } = await makeEnv();
+
+    const setupRes = await runCli(
+      ["mcp", "--client", "cursor,claude", "--scope", "user", "--json"],
+      env,
+      homeDir,
+    );
+    expect(setupRes.status).toBe(0);
+    const setupJson = JSON.parse(setupRes.stdout) as {
+      ok: boolean;
+      scope: string;
+      clients: Array<{ id: string; configPath: string }>;
+    };
+    expect(setupJson.ok).toBe(true);
+    expect(setupJson.scope).toBe("user");
+    expect(setupJson.clients.map((c) => c.id)).toEqual(["cursor", "claude"]);
+
+    const cursorCfg = JSON.parse(await readFile(join(homeDir, ".cursor", "mcp.json"), "utf8")) as {
+      mcpServers: { devpass: { command: string; args: string[]; env: { DEVPASS_TOKEN: string } } };
+    };
+    expect(cursorCfg.mcpServers.devpass).toEqual({
+      command: "npx",
+      args: ["-y", "@devpass/mcp"],
+      env: { DEVPASS_TOKEN: "dp_live_test_token" },
+    });
+
+    const claudeCfg = JSON.parse(
+      await readFile(join(homeDir, ".claude", ".claude.json"), "utf8"),
+    ) as {
+      mcpServers: { devpass: { env: { DEVPASS_TOKEN: string } } };
+    };
+    expect(claudeCfg.mcpServers.devpass.env.DEVPASS_TOKEN).toBe("dp_live_test_token");
+
+    const statusRes = await runCli(["mcp", "status", "--json"], env, homeDir);
+    expect(statusRes.status).toBe(0);
+    const statusJson = JSON.parse(statusRes.stdout) as {
+      authenticated: boolean;
+      clients: Array<{ id: string; configured: boolean; maskedToken: string | null }>;
+    };
+    expect(statusJson.authenticated).toBe(true);
+    expect(statusJson.clients.find((c) => c.id === "cursor")?.configured).toBe(true);
+    expect(statusJson.clients.find((c) => c.id === "cursor")?.maskedToken).toBe(
+      "dp_live_te...oken",
+    );
+
+    const removeRes = await runCli(
+      ["mcp", "remove", "--client", "cursor", "--scope", "user", "--json"],
+      env,
+      homeDir,
+    );
+    expect(removeRes.status).toBe(0);
+    const cursorAfterRemove = JSON.parse(
+      await readFile(join(homeDir, ".cursor", "mcp.json"), "utf8"),
+    ) as Record<string, unknown>;
+    expect(cursorAfterRemove.mcpServers).toBeUndefined();
+  });
+
+  it("supports project scope, dry-run, and `setup mcp` alias", async () => {
+    const { homeDir, env } = await makeEnv();
+    const projectDir = await mkdtemp(join(tmpdir(), "devpass-cli-proj-"));
+    tempDirs.push(projectDir);
+
+    const dryRes = await runCli(
+      ["mcp", "--client", "windsurf", "--dry-run", "--json"],
+      env,
+      projectDir,
+    );
+    expect(dryRes.status).toBe(0);
+    await expect(
+      readFile(join(homeDir, ".codeium", "windsurf", "mcp_config.json"), "utf8"),
+    ).rejects.toThrow();
+
+    const projRes = await runCli(
+      ["setup", "mcp", "--client", "cursor", "--scope", "project", "--json"],
+      env,
+      projectDir,
+    );
+    expect(projRes.status).toBe(0);
+
+    const projectCursorCfg = JSON.parse(
+      await readFile(join(projectDir, ".cursor", "mcp.json"), "utf8"),
+    ) as {
+      mcpServers: { devpass: { env: { DEVPASS_TOKEN: string } } };
+    };
+    expect(projectCursorCfg.mcpServers.devpass.env.DEVPASS_TOKEN).toBe("dp_live_test_token");
   });
 });

@@ -4,6 +4,12 @@
 
 Использует общую авторизацию DevPass (`~/.config/devpass/credentials.json`) вместе с `runport` и `rundeploy`.
 
+При запуске без аргументов в интерактивном терминале открывает меню выбора действия:
+
+```bash
+npx devpass
+```
+
 ## Настройка Claude Code одной командой
 
 ```bash
@@ -33,6 +39,28 @@ npx devpass claude reset
 
 # Прописать готовый ключ без обращения к API
 npx devpass claude --key sk-rg-cc-...
+```
+
+## Интерактивное подключение MCP (`@devpass/mcp`)
+
+```bash
+npx devpass mcp
+```
+
+Автоматически определяет установленные AI-клиенты (**Claude Code**, **Cursor**, **Windsurf**, **Cline**, **Roo Code**), открывает браузерный вход (если вы ещё не авторизованы) и аккуратно прописывает `mcpServers.devpass` в выбранные конфиги без ручного копирования токена и JSON.
+
+```bash
+# Показать статус MCP-конфигов во всех клиентах
+npx devpass mcp status
+
+# Подключить конкретные клиенты неинтерактивно
+npx devpass mcp --client cursor,claude --scope user --yes
+
+# Подключить только в текущем проекте (.mcp.json / .cursor/mcp.json)
+npx devpass mcp --client cursor,claude --scope project --yes
+
+# Отключить @devpass/mcp в выбранных клиентах
+npx devpass mcp remove
 ```
 
 ## Аккаунт
