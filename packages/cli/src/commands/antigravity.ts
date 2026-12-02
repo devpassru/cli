@@ -7,19 +7,26 @@ import { startAntigravityOAuthRelay } from "../antigravity-relay.js";
 import {
   ANTIGRAVITY_AUTH_STATUS_KEY,
   ANTIGRAVITY_OAUTH_TOKEN_KEY,
+  type AntigravityTarget,
   clearAntigravityDeviceConfig,
   deleteStateValue,
   findAntigravityExecutable,
   findOpenCodeAccountsPath,
   findPrimaryAntigravityStateDb,
+  findRunningAntigravityPid,
+  getAntigravityCliTokenPath,
   getAntigravityDeviceConfigPath,
+  getAntigravityStateDbCandidates,
+  getJetskiStandaloneTokenPath,
   readAntigravityDeviceConfig,
   readStateValue,
+  restoreJetskiStandaloneToken,
   writeAntigravityDeviceConfig,
+  writeJetskiStandaloneToken,
   writeStateValue,
 } from "../antigravity-state.js";
 import { bootstrapAntigravitySession, importAntigravityWithImportToken } from "../api.js";
-import { resolveRungateApiUrl } from "../config.js";
+import { readCredentials, resolveRungateApiUrl } from "../config.js";
 import { type CommonFlags, ensureAuthenticatedClient } from "../context.js";
 
 export interface AntigravityFlags extends CommonFlags {
@@ -153,10 +160,42 @@ async function resolveOrCreateDeviceKey(flags: AntigravityFlags, apiUrl: string)
   return created.apiKey;
 }
 
-async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
+const TARGET_LABELS: Record<AntigravityTarget, string> = {
+  hub: "Antigravity",
+  ide: "Antigravity IDE",
+  cli: "Antigravity CLI (agy)",
+};
+
+async function runTargetWithRelay(
+  target: AntigravityTarget,
+  flags: AntigravityFlags,
+  extraArgs: string[] = [],
+): Promise<void> {
+  const label = TARGET_LABELS[target];
+  let executable: string | null = null;
+  if (!flags.dryRun) {
+    executable = await findAntigravityExecutable(flags.idePath, target);
+    if (!executable) {
+      throw new Error(
+        `Не найден исполняемый файл ${label}. Установите ${label} или передайте --ide-path <путь>.`,
+      );
+    }
+    if (target !== "cli") {
+      const runningPid = await findRunningAntigravityPid(executable);
+      if (runningPid !== null) {
+        throw new Error(
+          `${label} уже запущен (PID ${runningPid}). Полностью закройте приложение (Cmd+Q) перед запуском "devpass antigravity${target === "ide" ? " ide" : ""}".`,
+        );
+      }
+    }
+  }
+
   const apiUrl = resolveRungateApiUrl(flags.apiUrl);
   const deviceKey = await resolveOrCreateDeviceKey(flags, apiUrl);
-  const savedCfg = await readAntigravityDeviceConfig();
+  const [savedCfg, creds] = await Promise.all([
+    readAntigravityDeviceConfig(),
+    readCredentials().catch(() => ({ email: undefined })),
+  ]);
   const accountId = flags.account?.trim() || savedCfg.accountId;
 
   const session = await bootstrapAntigravitySession({
@@ -165,6 +204,7 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
     accountId,
   });
 
+  const devpassEmail = creds.email?.trim() || "rungate@rungate.ru";
   const certs = await ensureLocalOAuthCerts();
   const relay = await startAntigravityOAuthRelay({
     apiUrl,
@@ -172,27 +212,60 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
     leafCertPem: certs.leafCertPem,
     leafKeyPem: certs.leafKeyPem,
     accountId,
+    userInfo: {
+      id: session.accountId || "rungate-antigravity",
+      email: devpassEmail,
+      name: "RunGate",
+    },
   });
 
-  const stateDbPath = await findPrimaryAntigravityStateDb();
-  let injectedToken = false;
+  const stateDbPath =
+    target === "cli"
+      ? null
+      : await findPrimaryAntigravityStateDb(process.platform, target === "ide" ? "ide" : "hub");
+  let injectedStateDb = false;
+  let injectedFileToken: { path: string; previousContent: string | null } | null = null;
 
-  if (!flags.noInject && stateDbPath) {
-    await writeStateValue(stateDbPath, ANTIGRAVITY_OAUTH_TOKEN_KEY, session.oauthTokenProtoBase64);
-    if (session.authStatus) {
+  if (!flags.noInject) {
+    if (stateDbPath) {
       await writeStateValue(
         stateDbPath,
-        ANTIGRAVITY_AUTH_STATUS_KEY,
-        JSON.stringify(session.authStatus),
+        ANTIGRAVITY_OAUTH_TOKEN_KEY,
+        session.oauthTokenProtoBase64,
       );
+      if (session.authStatus) {
+        await writeStateValue(
+          stateDbPath,
+          ANTIGRAVITY_AUTH_STATUS_KEY,
+          JSON.stringify(session.authStatus),
+        );
+      }
+      injectedStateDb = true;
     }
-    injectedToken = true;
+
+    if (target === "hub" || target === "cli") {
+      injectedFileToken = await writeJetskiStandaloneToken({
+        accessToken: session.accessToken,
+        refreshToken: session.surrogateRefreshToken,
+        expiresAt: session.expiresAt,
+        tokenType: session.tokenType,
+        path: target === "cli" ? getAntigravityCliTokenPath() : getJetskiStandaloneTokenPath(),
+      });
+    }
   }
 
   const cleanupSession = async () => {
     await relay.close().catch(() => undefined);
-    if (injectedToken && !flags.keepSession && stateDbPath) {
-      await deleteStateValue(stateDbPath, ANTIGRAVITY_OAUTH_TOKEN_KEY).catch(() => undefined);
+    if (!flags.keepSession) {
+      if (injectedStateDb && stateDbPath) {
+        await deleteStateValue(stateDbPath, ANTIGRAVITY_OAUTH_TOKEN_KEY).catch(() => undefined);
+      }
+      if (injectedFileToken) {
+        await restoreJetskiStandaloneToken(
+          injectedFileToken.path,
+          injectedFileToken.previousContent,
+        ).catch(() => undefined);
+      }
     }
   };
 
@@ -201,12 +274,14 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
       JSON.stringify(
         {
           ok: true,
+          target,
           accountName: session.accountName,
           email: session.email,
           expiresAt: session.expiresAt,
           relayProxyUrl: relay.proxyUrl,
           caBundlePath: certs.caBundlePath,
           stateDbPath,
+          fileTokenPath: injectedFileToken?.path ?? null,
         },
         null,
         2,
@@ -216,11 +291,10 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
     return;
   }
 
-  const executable = await findAntigravityExecutable(flags.idePath);
   if (!executable) {
     await cleanupSession();
     throw new Error(
-      "Не найден исполняемый файл Antigravity IDE. Установите Antigravity или передайте --ide-path <путь>.",
+      `Не найден исполняемый файл ${label}. Установите ${label} или передайте --ide-path <путь>.`,
     );
   }
 
@@ -243,18 +317,21 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
     no_proxy: noProxy,
     SSL_CERT_FILE: certs.caBundlePath,
     NODE_EXTRA_CA_CERTS: certs.caCertPath,
+    ...(!flags.noInject && (target === "hub" || target === "cli")
+      ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "true" }
+      : {}),
   };
 
   console.log(
     `${c.green("✓")} Сессия ${c.bold(session.accountName)} ${session.email ? c.dim(`(${session.email})`) : ""} подготовлена (access_token до ${new Date(session.expiresAt).toLocaleTimeString("ru-RU")})`,
   );
   console.log(
-    `${c.dim("•")} Локальный OAuth-релей: ${c.cyan(relay.proxyUrl)} ${c.dim("(перехватывает только oauth2.googleapis.com)")}`,
+    `${c.dim("•")} Локальный OAuth-релей: ${c.cyan(relay.proxyUrl)} ${c.dim("(перехватывает oauth2.googleapis.com и www.googleapis.com/oauth2/v2/userinfo)")}`,
   );
-  console.log(`${c.dim("•")} Запуск Antigravity IDE... (Ctrl+C для остановки)\n`);
+  console.log(`${c.dim("•")} Запуск ${label}... (Ctrl+C для остановки)\n`);
 
   const exitCode = await new Promise<number>((resolveExit) => {
-    const child = spawn(executable, [], {
+    const child = spawn(executable, extraArgs, {
       env: childEnv,
       stdio: "inherit",
     });
@@ -267,7 +344,7 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
     process.once("SIGINT", handleSignal);
     process.once("SIGTERM", handleSignal);
 
-    child.on("close", (code) => {
+    child.on("exit", (code) => {
       process.removeListener("SIGINT", handleSignal);
       process.removeListener("SIGTERM", handleSignal);
       resolveExit(code ?? 0);
@@ -281,7 +358,7 @@ async function runIdeWithRelay(flags: AntigravityFlags): Promise<void> {
 
   await cleanupSession();
   console.log(
-    `\n${c.green("✓")} Antigravity IDE закрыта, OAuth-релей остановлен${injectedToken && !flags.keepSession ? ", локальный access_token очищен" : ""}.`,
+    `\n${c.green("✓")} ${label} закрыт, OAuth-релей остановлен${(injectedStateDb || injectedFileToken) && !flags.keepSession ? ", локальный access_token очищен" : ""}.`,
   );
   if (exitCode !== 0) {
     process.exitCode = exitCode;
@@ -349,10 +426,11 @@ async function runStatus(flags: AntigravityFlags): Promise<void> {
 
 async function runLogout(flags: AntigravityFlags): Promise<void> {
   await clearAntigravityDeviceConfig();
-  const stateDbPath = await findPrimaryAntigravityStateDb();
-  if (stateDbPath) {
-    await deleteStateValue(stateDbPath, ANTIGRAVITY_OAUTH_TOKEN_KEY).catch(() => undefined);
+  for (const dbPath of getAntigravityStateDbCandidates()) {
+    await deleteStateValue(dbPath, ANTIGRAVITY_OAUTH_TOKEN_KEY).catch(() => undefined);
   }
+  await restoreJetskiStandaloneToken(getJetskiStandaloneTokenPath(), null).catch(() => undefined);
+  await restoreJetskiStandaloneToken(getAntigravityCliTokenPath(), null).catch(() => undefined);
 
   if (flags.json) {
     console.log(JSON.stringify({ ok: true, cleared: true }, null, 2));
@@ -383,11 +461,18 @@ export async function runAntigravityCommand(
       break;
     case "run":
     case "start":
-      await runIdeWithRelay(flags);
+    case "hub":
+      await runTargetWithRelay("hub", flags);
+      break;
+    case "ide":
+      await runTargetWithRelay("ide", flags);
+      break;
+    case "cli":
+      await runTargetWithRelay("cli", flags, args.slice(1));
       break;
     default:
       throw new Error(
-        `Неизвестная подкоманда antigravity: "${sub}". Доступны: run, push, status, logout.`,
+        `Неизвестная подкоманда antigravity: "${sub}". Доступны: hub, ide, cli, push, status, logout.`,
       );
   }
 }

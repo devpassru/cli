@@ -23,7 +23,9 @@ ${c.bold("Использование:")}
   devpass claude status              Статус CLI, Claude Desktop и 5ч/7д лимиты подписки
   devpass claude reset               Удалить настройки RunGate из ~/.claude/settings.json
   devpass claude regenerate          Перевыпустить ключ подписки и обновить локальный конфиг
-  devpass antigravity [опции]        Запустить Antigravity IDE без refresh_token на диске (OAuth-релей)
+  devpass antigravity [hub] [опции]  Запустить Antigravity (Hub) через RunGate Vault
+  devpass antigravity ide [опции]    Запустить Antigravity IDE через RunGate Vault
+  devpass antigravity cli [-- args]  Запустить Antigravity CLI (agy) через RunGate Vault
   devpass antigravity push           Выгрузить текущую сессию Antigravity или JSON в RunGate Vault
   devpass antigravity status         Статус ключа устройства и аккаунтов Antigravity Vault
   devpass antigravity logout         Удалить ключ устройства и локальный токен Antigravity

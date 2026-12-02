@@ -4,6 +4,7 @@ import {
   createSign,
   generateKeyPairSync,
   randomBytes,
+  X509Certificate,
 } from "node:crypto";
 import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -251,11 +252,14 @@ export function generateLocalOAuthCertPair(): {
       derExtension("2.5.29.15", true, derBitString(Buffer.from([0xa0]), 5)),
       // extKeyUsage (2.5.29.37): id-kp-serverAuth (1.3.6.1.5.5.7.3.1)
       derExtension("2.5.29.37", false, derSequence([derOid("1.3.6.1.5.5.7.3.1")])),
-      // subjectAltName (2.5.29.17): dNSName [2] "oauth2.googleapis.com"
+      // subjectAltName (2.5.29.17): dNSName [2] "oauth2.googleapis.com", "www.googleapis.com"
       derExtension(
         "2.5.29.17",
         false,
-        derSequence([derTlv(0x82, Buffer.from("oauth2.googleapis.com", "ascii"))]),
+        derSequence([
+          derTlv(0x82, Buffer.from("oauth2.googleapis.com", "ascii")),
+          derTlv(0x82, Buffer.from("www.googleapis.com", "ascii")),
+        ]),
       ),
       derExtension("2.5.29.14", false, derOctetString(leafSki)),
     ],
@@ -301,9 +305,10 @@ export async function ensureLocalOAuthCerts(
     (await fileExistsRecent(leafCertPath, maxAgeMs)) &&
     (await fileExistsRecent(leafKeyPath, maxAgeMs));
 
-  let caCertPem: string;
-  let leafCertPem: string;
-  let leafKeyPem: string;
+  let caCertPem = "";
+  let leafCertPem = "";
+  let leafKeyPem = "";
+  let reuseExisting = false;
 
   if (hasExisting) {
     [caCertPem, leafCertPem, leafKeyPem] = await Promise.all([
@@ -311,7 +316,16 @@ export async function ensureLocalOAuthCerts(
       readFile(leafCertPath, "utf8"),
       readFile(leafKeyPath, "utf8"),
     ]);
-  } else {
+    try {
+      const san = new X509Certificate(leafCertPem).subjectAltName ?? "";
+      reuseExisting =
+        san.includes("DNS:oauth2.googleapis.com") && san.includes("DNS:www.googleapis.com");
+    } catch {
+      reuseExisting = false;
+    }
+  }
+
+  if (!reuseExisting) {
     const pair = generateLocalOAuthCertPair();
     caCertPem = pair.caCertPem;
     leafCertPem = pair.leafCertPem;

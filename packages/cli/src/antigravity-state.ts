@@ -22,6 +22,63 @@ export function getAntigravityDeviceConfigPath(): string {
   return join(baseDir, "devpass", "antigravity.json");
 }
 
+export type AntigravityTarget = "hub" | "ide" | "cli";
+
+export function getJetskiStandaloneTokenPath(homeDir = homedir()): string {
+  return join(homeDir, ".gemini", "jetski-standalone-oauth-token");
+}
+
+export function getAntigravityCliTokenPath(homeDir = homedir()): string {
+  return join(homeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+}
+
+export async function writeJetskiStandaloneToken(params: {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: string;
+  tokenType?: string;
+  authMethod?: string;
+  path?: string;
+}): Promise<{ path: string; previousContent: string | null }> {
+  const path = params.path ?? getJetskiStandaloneTokenPath();
+  let previousContent: string | null = null;
+  try {
+    previousContent = await readFile(path, "utf8");
+  } catch {
+    previousContent = null;
+  }
+
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const payload = {
+    token: {
+      access_token: params.accessToken,
+      token_type: params.tokenType || "Bearer",
+      refresh_token: params.refreshToken,
+      expiry: params.expiresAt,
+    },
+    auth_method: params.authMethod || "consumer",
+  };
+  await writeFile(path, `${JSON.stringify(payload, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  await chmod(path, 0o600).catch(() => undefined);
+  return { path, previousContent };
+}
+
+export async function restoreJetskiStandaloneToken(
+  path: string,
+  previousContent: string | null,
+): Promise<void> {
+  if (previousContent !== null) {
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    await writeFile(path, previousContent, { encoding: "utf8", mode: 0o600 });
+    await chmod(path, 0o600).catch(() => undefined);
+  } else {
+    await rm(path, { force: true });
+  }
+}
+
 export async function readAntigravityDeviceConfig(): Promise<AntigravityDeviceConfig> {
   const path = getAntigravityDeviceConfigPath();
   try {
@@ -63,48 +120,31 @@ async function pathExists(p: string): Promise<boolean> {
   }
 }
 
-export function getAntigravityStateDbCandidates(platform = process.platform): string[] {
+export function getAntigravityStateDbCandidates(
+  platform = process.platform,
+  target: "hub" | "ide" = "hub",
+): string[] {
   const home = homedir();
+  const order =
+    target === "ide" ? ["Antigravity IDE", "Antigravity"] : ["Antigravity", "Antigravity IDE"];
   if (platform === "darwin") {
-    return [
-      join(
-        home,
-        "Library",
-        "Application Support",
-        "Antigravity",
-        "User",
-        "globalStorage",
-        "state.vscdb",
-      ),
-      join(
-        home,
-        "Library",
-        "Application Support",
-        "Antigravity IDE",
-        "User",
-        "globalStorage",
-        "state.vscdb",
-      ),
-    ];
+    return order.map((dir) =>
+      join(home, "Library", "Application Support", dir, "User", "globalStorage", "state.vscdb"),
+    );
   }
   if (platform === "win32") {
     const appData = process.env.APPDATA || join(home, "AppData", "Roaming");
-    return [
-      join(appData, "Antigravity", "User", "globalStorage", "state.vscdb"),
-      join(appData, "Antigravity IDE", "User", "globalStorage", "state.vscdb"),
-    ];
+    return order.map((dir) => join(appData, dir, "User", "globalStorage", "state.vscdb"));
   }
   const xdgConfig = process.env.XDG_CONFIG_HOME || join(home, ".config");
-  return [
-    join(xdgConfig, "Antigravity", "User", "globalStorage", "state.vscdb"),
-    join(xdgConfig, "Antigravity IDE", "User", "globalStorage", "state.vscdb"),
-  ];
+  return order.map((dir) => join(xdgConfig, dir, "User", "globalStorage", "state.vscdb"));
 }
 
 export async function findPrimaryAntigravityStateDb(
   platform = process.platform,
+  target: "hub" | "ide" = "hub",
 ): Promise<string | null> {
-  const candidates = getAntigravityStateDbCandidates(platform);
+  const candidates = getAntigravityStateDbCandidates(platform, target);
   for (const candidate of candidates) {
     if (await pathExists(candidate)) {
       return candidate;
@@ -306,13 +346,61 @@ async function resolveCommandInPath(cmd: string): Promise<string | null> {
   }
 }
 
-export async function findAntigravityExecutable(explicitPath?: string): Promise<string | null> {
+export async function findAntigravityExecutable(
+  explicitPath?: string,
+  target: AntigravityTarget = "hub",
+): Promise<string | null> {
   if (explicitPath?.trim()) {
     return explicitPath.trim();
   }
 
   const home = homedir();
   const candidates: string[] = [];
+
+  if (target === "cli") {
+    if (process.platform === "win32") {
+      const localAppData = process.env.LOCALAPPDATA || join(home, "AppData", "Local");
+      candidates.push(join(localAppData, "Programs", "Antigravity", "agy.exe"));
+    } else {
+      candidates.push(join(home, ".local", "bin", "agy"), "/usr/local/bin/agy", "/usr/bin/agy");
+    }
+    for (const candidate of candidates) {
+      if (await pathExists(candidate)) {
+        return candidate;
+      }
+    }
+    return (await resolveCommandInPath("agy")) ?? (await resolveCommandInPath("antigravity-cli"));
+  }
+
+  if (target === "ide") {
+    if (process.platform === "darwin") {
+      candidates.push(
+        "/Applications/Antigravity IDE.app/Contents/MacOS/Electron",
+        "/Applications/Antigravity IDE.app/Contents/MacOS/Antigravity IDE",
+        join(home, "Applications", "Antigravity IDE.app", "Contents", "MacOS", "Electron"),
+        join(home, "Applications", "Antigravity IDE.app", "Contents", "MacOS", "Antigravity IDE"),
+      );
+    } else if (process.platform === "win32") {
+      const localAppData = process.env.LOCALAPPDATA || join(home, "AppData", "Local");
+      const programFiles = process.env.ProgramFiles || "C:\\Program Files";
+      candidates.push(
+        join(localAppData, "Programs", "Antigravity IDE", "Antigravity IDE.exe"),
+        join(programFiles, "Antigravity IDE", "Antigravity IDE.exe"),
+      );
+    } else {
+      candidates.push(
+        "/usr/bin/antigravity-ide",
+        "/usr/local/bin/antigravity-ide",
+        "/opt/Antigravity IDE/antigravity-ide",
+      );
+    }
+    for (const candidate of candidates) {
+      if (await pathExists(candidate)) {
+        return candidate;
+      }
+    }
+    return resolveCommandInPath("antigravity-ide");
+  }
 
   if (process.platform === "darwin") {
     candidates.push(
@@ -343,4 +431,71 @@ export async function findAntigravityExecutable(explicitPath?: string): Promise<
   }
 
   return (await resolveCommandInPath("antigravity")) ?? (await resolveCommandInPath("agy"));
+}
+
+export function matchAntigravityProcessLine(
+  line: string,
+  executablePath: string,
+  selfPid = process.pid,
+): number | null {
+  const match = line.trim().match(/^(\d+)\s+(.+)$/);
+  if (!match) return null;
+  const pid = Number.parseInt(match[1] ?? "", 10);
+  const command = (match[2] ?? "").trim();
+  if (!Number.isFinite(pid) || pid <= 0 || pid === selfPid || !command) {
+    return null;
+  }
+
+  const targets = [executablePath];
+  if (
+    executablePath.endsWith("/Contents/MacOS/Electron") ||
+    executablePath.endsWith("/Contents/MacOS/Antigravity") ||
+    executablePath.endsWith("/Contents/MacOS/Antigravity IDE")
+  ) {
+    const macOsDir = dirname(executablePath);
+    targets.push(`${macOsDir}/Antigravity`, `${macOsDir}/Antigravity IDE`, `${macOsDir}/Electron`);
+  }
+
+  for (const target of targets) {
+    if (command === target || command.startsWith(`${target} `)) {
+      return pid;
+    }
+  }
+  return null;
+}
+
+export async function findRunningAntigravityPid(executablePath: string): Promise<number | null> {
+  try {
+    if (process.platform === "win32") {
+      const exeName = executablePath.split(/[\\/]/).pop() || "Antigravity.exe";
+      const { stdout } = await execFileAsync("tasklist", [
+        "/FI",
+        `IMAGENAME eq ${exeName}`,
+        "/FO",
+        "CSV",
+        "/NH",
+      ]);
+      for (const line of stdout.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("INFO:")) continue;
+        const cols = trimmed.split(",").map((c) => c.replace(/^"|"$/g, ""));
+        const pid = Number.parseInt(cols[1] ?? "", 10);
+        if (Number.isFinite(pid) && pid > 0 && pid !== process.pid) {
+          return pid;
+        }
+      }
+      return null;
+    }
+
+    const { stdout } = await execFileAsync("ps", ["-ax", "-o", "pid=,args="]);
+    for (const line of stdout.split(/\r?\n/)) {
+      const pid = matchAntigravityProcessLine(line, executablePath);
+      if (pid !== null) {
+        return pid;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

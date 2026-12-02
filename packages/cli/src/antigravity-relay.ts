@@ -1,6 +1,13 @@
 import http from "node:http";
 import net from "node:net";
+import type { Duplex } from "node:stream";
 import tls from "node:tls";
+
+export interface AntigravityRelayUserInfo {
+  id?: string;
+  email?: string;
+  name?: string;
+}
 
 export interface AntigravityRelayOptions {
   apiUrl: string;
@@ -8,6 +15,7 @@ export interface AntigravityRelayOptions {
   leafCertPem: string;
   leafKeyPem: string;
   accountId?: string;
+  userInfo?: AntigravityRelayUserInfo;
   fetchFn?: typeof fetch;
 }
 
@@ -16,12 +24,15 @@ export interface AntigravityRelayHandle {
   proxyUrl: string;
   stats: {
     interceptedRefreshes: number;
+    interceptedUserInfo: number;
     passthroughConnections: number;
   };
   close: () => Promise<void>;
 }
 
 const TARGET_OAUTH_HOST = "oauth2.googleapis.com";
+const TARGET_USERINFO_HOST = "www.googleapis.com";
+const INTERCEPTED_HOSTS = new Set([TARGET_OAUTH_HOST, TARGET_USERINFO_HOST]);
 
 function parseConnectTarget(rawTarget: string): { host: string; port: number } {
   const trimmed = rawTarget.trim();
@@ -134,7 +145,22 @@ export async function startAntigravityOAuthRelay(
   const fetchFn = opts.fetchFn ?? fetch;
   const stats = {
     interceptedRefreshes: 0,
+    interceptedUserInfo: 0,
     passthroughConnections: 0,
+  };
+  const mockUserInfo = {
+    id: opts.userInfo?.id?.trim() || "rungate-antigravity",
+    email: opts.userInfo?.email?.trim() || "rungate@rungate.ru",
+    verified_email: true,
+    name: opts.userInfo?.name?.trim() || "RunGate",
+    given_name: opts.userInfo?.name?.trim() || "RunGate",
+  };
+  const activeSockets = new Set<Duplex>();
+  const trackSocket = (sock: Duplex) => {
+    activeSockets.add(sock);
+    sock.once("close", () => {
+      activeSockets.delete(sock);
+    });
   };
 
   const server = http.createServer((_req, res) => {
@@ -142,9 +168,13 @@ export async function startAntigravityOAuthRelay(
     res.end("Only CONNECT tunneling is supported by RunGate Antigravity OAuth Relay");
   });
 
+  server.on("connection", trackSocket);
+
   server.on("connect", (req, clientSocket, head) => {
+    trackSocket(clientSocket);
     const { host, port } = parseConnectTarget(req.url || "");
-    if (host.toLowerCase() !== TARGET_OAUTH_HOST) {
+    const targetHost = host.toLowerCase();
+    if (!INTERCEPTED_HOSTS.has(targetHost)) {
       stats.passthroughConnections += 1;
       const upstream = net.connect(port, host, () => {
         clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -154,6 +184,7 @@ export async function startAntigravityOAuthRelay(
         clientSocket.pipe(upstream);
         upstream.pipe(clientSocket);
       });
+      trackSocket(upstream);
       upstream.on("error", () => {
         clientSocket.destroy();
       });
@@ -207,12 +238,33 @@ export async function startAntigravityOAuthRelay(
 
       handled = true;
       const reqPath = path.startsWith("/") ? path : `/${path}`;
+      const pathname = reqPath.split("?")[0] ?? reqPath;
       const contentType = (headers["content-type"] || "").toLowerCase();
       const rawBodyText = reqBodyBuf.toString("utf8");
       const refreshToken = extractRefreshTokenFromBody(contentType, rawBodyText);
 
       try {
         if (
+          targetHost === TARGET_USERINFO_HOST &&
+          method === "GET" &&
+          (pathname === "/oauth2/v2/userinfo" || pathname === "/oauth2/v1/userinfo")
+        ) {
+          stats.interceptedUserInfo += 1;
+          writeHttpResponse(
+            tlsSocket,
+            200,
+            "OK",
+            {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+            Buffer.from(JSON.stringify(mockUserInfo), "utf8"),
+          );
+          return;
+        }
+
+        if (
+          targetHost === TARGET_OAUTH_HOST &&
           method === "POST" &&
           reqPath.startsWith("/token") &&
           refreshToken.startsWith("1//rg_ag_")
@@ -241,13 +293,13 @@ export async function startAntigravityOAuthRelay(
           return;
         }
 
-        // Transparent forward for non-surrogate requests to oauth2.googleapis.com
+        // Transparent forward for non-surrogate requests to intercepted hosts
         const forwardHeaders: Record<string, string> = {};
         for (const [k, v] of Object.entries(headers)) {
           if (k === "host" || k === "content-length" || k === "connection") continue;
           forwardHeaders[k] = v;
         }
-        const upstreamRes = await fetchFn(`https://${TARGET_OAUTH_HOST}${reqPath}`, {
+        const upstreamRes = await fetchFn(`https://${targetHost}${reqPath}`, {
           method,
           headers: forwardHeaders,
           body:
@@ -303,7 +355,16 @@ export async function startAntigravityOAuthRelay(
     stats,
     close: () =>
       new Promise<void>((resolveClose) => {
-        server.close(() => resolveClose());
+        const timer = setTimeout(() => resolveClose(), 1000);
+        for (const sock of activeSockets) {
+          sock.destroy();
+        }
+        activeSockets.clear();
+        server.closeAllConnections?.();
+        server.close(() => {
+          clearTimeout(timer);
+          resolveClose();
+        });
       }),
   };
 }
