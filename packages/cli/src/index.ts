@@ -8,15 +8,18 @@ import { type McpFlags, runMcpCommand } from "./commands/mcp.js";
 import type { CommonFlags } from "./context.js";
 import { isInteractiveTty, promptSelect } from "./prompts.js";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 function printHelp(): void {
   console.log(`${c.bold("devpass")} v${VERSION} — единый CLI экосистемы DevPass (https://devpass.ru)
 
 ${c.bold("Использование:")}
   devpass                            Интерактивное меню настройки (в терминале)
-  devpass claude [опции]             Настроить Claude Code одной командой (подписка RunGate)
-  devpass claude status              Статус локального конфига и 5ч/7д лимиты подписки
+  devpass claude [опции]             Настроить Claude Code CLI и/или Claude Desktop (3P)
+  devpass claude desktop             Настроить Claude Desktop (3P) на RunGate
+  devpass claude desktop 1p|3p|toggle Переключить обычный Claude Desktop (1P) ↔ RunGate (3P)
+  devpass claude desktop launchers   Создать ярлыки Claude (1P).app и (RunGate 3P).app (macOS)
+  devpass claude status              Статус CLI, Claude Desktop и 5ч/7д лимиты подписки
   devpass claude reset               Удалить настройки RunGate из ~/.claude/settings.json
   devpass claude regenerate          Перевыпустить ключ подписки и обновить локальный конфиг
   devpass mcp [опции]                Интерактивно подключить @devpass/mcp (Cursor, Claude, Windsurf, Cline, Roo)
@@ -27,9 +30,14 @@ ${c.bold("Использование:")}
   devpass whoami                     Показать текущий аккаунт и подписку
 
 ${c.bold("Опции команды claude:")}
+      --cli              Настроить только Claude Code CLI (~/.claude/settings.json)
+      --desktop          Настроить только Claude Desktop (3P)
+      --all              Настроить и CLI, и Claude Desktop (3P)
       --gateway          Подключить через RunGate AI Gateway (оплата с баланса в ₽)
   -k, --key <sk-...>     Прописать переданный API-ключ напрямую без запроса к API
-      --base-url <url>   Переопределить ANTHROPIC_BASE_URL
+      --base-url <url>   Переопределить ANTHROPIC_BASE_URL / Gateway URL
+      --open             Перезапустить Claude Desktop после настройки
+      --no-open          Не перезапускать Claude Desktop при переключении 1P/3P
       --no-onboarding    Не изменять ~/.claude.json (флаг hasCompletedOnboarding)
       --dry-run          Показать результат без изменения локальных файлов
 
@@ -56,7 +64,7 @@ async function runInteractiveLauncher(
   claudeFlags: ClaudeFlags,
   mcpFlags: McpFlags,
 ): Promise<void> {
-  type LauncherAction = "claude" | "mcp" | "status" | "help";
+  type LauncherAction = "claude" | "claude-desktop" | "mcp" | "status" | "help";
   console.log(
     `${c.bold("DevPass CLI")} v${VERSION} — ${c.dim("единая настройка инструментов (devpass.ru)")}\n`,
   );
@@ -66,8 +74,13 @@ async function runInteractiveLauncher(
     choices: [
       {
         value: "claude",
-        label: "Настроить Claude Code (RunGate)",
+        label: "Настроить Claude Code / Desktop (RunGate)",
         description: "Подписка Claude Code или AI Gateway",
+      },
+      {
+        value: "claude-desktop",
+        label: "Настроить / переключить Claude Desktop (1P ↔ 3P)",
+        description: "Подключение RunGate 3P и быстрое переключение с обычным Claude",
       },
       {
         value: "mcp",
@@ -77,7 +90,7 @@ async function runInteractiveLauncher(
       {
         value: "status",
         label: "Статус аккаунта и локальных настроек",
-        description: "Подписка, Claude Code и MCP-клиенты",
+        description: "Подписка, Claude Code, Desktop и MCP-клиенты",
       },
       {
         value: "help",
@@ -93,8 +106,42 @@ async function runInteractiveLauncher(
   console.log("");
   switch (action) {
     case "claude":
-      await runClaudeCommand(undefined, claudeFlags);
+      await runClaudeCommand([], claudeFlags);
       break;
+    case "claude-desktop": {
+      type DesktopAction = "setup" | "toggle" | "3p" | "1p" | "status";
+      const sub = await promptSelect<DesktopAction>({
+        title: "Действие для Claude Desktop",
+        defaultIndex: 0,
+        choices: [
+          {
+            value: "setup",
+            label: "Настроить Claude Desktop (3P) на RunGate",
+          },
+          {
+            value: "toggle",
+            label: "Переключить режим (1P ↔ 3P) и перезапустить",
+          },
+          {
+            value: "3p",
+            label: "Включить RunGate (3P)",
+          },
+          {
+            value: "1p",
+            label: "Вернуть обычный Claude Desktop (1P)",
+          },
+          {
+            value: "status",
+            label: "Показать статус Claude Desktop",
+          },
+        ],
+      });
+      if (sub) {
+        console.log("");
+        await runClaudeCommand(["desktop", sub], claudeFlags);
+      }
+      break;
+    }
     case "mcp":
       await runMcpCommand(undefined, mcpFlags);
       break;
@@ -106,7 +153,7 @@ async function runInteractiveLauncher(
         console.log(`${c.yellow("!")} ${msg}`);
       }
       console.log("");
-      await runClaudeCommand("status", claudeFlags);
+      await runClaudeCommand(["status"], claudeFlags);
       console.log("");
       await runMcpCommand("status", mcpFlags);
       break;
@@ -127,6 +174,10 @@ async function main(): Promise<void> {
       gateway: { type: "boolean" },
       key: { type: "string", short: "k" },
       "base-url": { type: "string" },
+      cli: { type: "boolean" },
+      desktop: { type: "boolean" },
+      open: { type: "boolean" },
+      "no-open": { type: "boolean" },
       "no-onboarding": { type: "boolean" },
       "dry-run": { type: "boolean" },
       client: { type: "string", short: "c" },
@@ -168,6 +219,12 @@ async function main(): Promise<void> {
     gateway: Boolean(values.gateway),
     key: typeof values.key === "string" ? values.key : undefined,
     baseUrl: typeof values["base-url"] === "string" ? values["base-url"] : undefined,
+    cli: Boolean(values.cli),
+    desktop: Boolean(values.desktop),
+    all: Boolean(values.all),
+    yes: Boolean(values.yes),
+    open: Boolean(values.open),
+    noOpen: Boolean(values["no-open"]),
     noOnboarding: Boolean(values["no-onboarding"]),
     dryRun: Boolean(values["dry-run"]),
   };
@@ -195,7 +252,11 @@ async function main(): Promise<void> {
   switch (cmd) {
     case "claude":
     case "claude-code":
-      await runClaudeCommand(rest[0], claudeFlags);
+      await runClaudeCommand(rest, claudeFlags);
+      break;
+
+    case "claude-desktop":
+      await runClaudeCommand(["desktop", ...rest], claudeFlags);
       break;
 
     case "mcp":
@@ -204,7 +265,9 @@ async function main(): Promise<void> {
 
     case "setup":
       if (rest[0] === "claude" || rest[0] === "claude-code") {
-        await runClaudeCommand(rest[1], claudeFlags);
+        await runClaudeCommand(rest.slice(1), claudeFlags);
+      } else if (rest[0] === "claude-desktop") {
+        await runClaudeCommand(["desktop", ...rest.slice(1)], claudeFlags);
       } else if (rest[0] === "mcp") {
         await runMcpCommand(rest[1], mcpFlags);
       } else {

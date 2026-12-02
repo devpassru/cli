@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const DIST_BIN = resolve(import.meta.dir, "../dist/index.js");
+const NODE_BIN = Bun.which("node") || "node";
 
 interface MockState {
   subscriptionActive: boolean;
@@ -225,6 +226,8 @@ describe("@devpass/cli commands", () => {
         HOME: homeDir,
         XDG_CONFIG_HOME: xdgDir,
         CLAUDE_CONFIG_DIR: join(homeDir, ".claude"),
+        CLAUDE_DESKTOP_3P_DIR: join(homeDir, "Claude-3p"),
+        DEVPASS_NO_OPEN: "1",
         NO_COLOR: "1",
         ...(withToken ? { DEVPASS_TOKEN: "dp_live_test_token" } : { DEVPASS_TOKEN: "" }),
       },
@@ -237,7 +240,7 @@ describe("@devpass/cli commands", () => {
     cwd?: string,
   ): Promise<CliRunResult> {
     try {
-      const { stdout, stderr } = await execFileAsync("node", [DIST_BIN, ...args], {
+      const { stdout, stderr } = await execFileAsync(NODE_BIN, [DIST_BIN, ...args], {
         env,
         cwd,
         encoding: "utf8",
@@ -450,5 +453,137 @@ describe("@devpass/cli commands", () => {
       mcpServers: { devpass: { env: { DEVPASS_TOKEN: string } } };
     };
     expect(projectCursorCfg.mcpServers.devpass.env.DEVPASS_TOKEN).toBe("dp_live_test_token");
+  });
+
+  it("configures Claude Desktop 3P, switches 1P <-> 3P, toggles, checks status, and resets", async () => {
+    const { homeDir, env } = await makeEnv();
+    const dir3p = join(homeDir, "Claude-3p");
+
+    // 1. Setup Claude Desktop (subscription)
+    const setupRes = await runCli(["claude", "desktop", "--api-url", apiUrl, "--no-open"], env);
+    expect(setupRes.status).toBe(0);
+    expect(setupRes.stdout).toContain("Claude Desktop (3P) настроен");
+
+    const desktopCfg = JSON.parse(
+      await readFile(join(dir3p, "claude_desktop_config.json"), "utf8"),
+    ) as { deploymentMode: string };
+    expect(desktopCfg.deploymentMode).toBe("3p");
+
+    const meta = JSON.parse(await readFile(join(dir3p, "configLibrary", "_meta.json"), "utf8")) as {
+      appliedId: string;
+      entries: Array<{ id: string; name: string }>;
+    };
+    expect(meta.entries.some((e) => e.name === "RunGate Claude Code")).toBe(true);
+
+    const profileJson = JSON.parse(
+      await readFile(join(dir3p, "configLibrary", `${meta.appliedId}.json`), "utf8"),
+    ) as Record<string, unknown>;
+    expect(profileJson.inferenceProvider).toBe("gateway");
+    expect(profileJson.inferenceGatewayBaseUrl).toBe(
+      "https://app.rungate.ru/api/claude-code/proxy",
+    );
+    expect(profileJson.inferenceGatewayApiKey).toBe("sk-rg-cc-initial-key-123456");
+
+    // 2. Switch to 1P
+    const to1pRes = await runCli(["claude", "desktop", "1p", "--no-open"], env);
+    expect(to1pRes.status).toBe(0);
+    expect(to1pRes.stdout).toContain("1P");
+
+    const status1p = JSON.parse(
+      (await runCli(["claude", "desktop", "status", "--api-url", apiUrl, "--json"], env)).stdout,
+    ) as { desktop: { activeMode: string; rungateProfile: { name: string } | null } };
+    expect(status1p.desktop.activeMode).toBe("1p");
+    expect(status1p.desktop.rungateProfile?.name).toBe("RunGate Claude Code");
+
+    // 3. Toggle back to 3P
+    const toggleRes = await runCli(["claude", "desktop", "toggle", "--no-open"], env);
+    expect(toggleRes.status).toBe(0);
+    expect(toggleRes.stdout).toContain("3P");
+
+    const status3p = JSON.parse(
+      (await runCli(["claude", "desktop", "status", "--api-url", apiUrl, "--json"], env)).stdout,
+    ) as { desktop: { activeMode: string } };
+    expect(status3p.desktop.activeMode).toBe("3p");
+
+    // 4. Reset Desktop 3P
+    const resetRes = await runCli(["claude", "desktop", "reset"], env);
+    expect(resetRes.status).toBe(0);
+    expect(resetRes.stdout).toContain("RunGate");
+
+    const statusAfterReset = JSON.parse(
+      (await runCli(["claude", "desktop", "status", "--api-url", apiUrl, "--json"], env)).stdout,
+    ) as { desktop: { activeMode: string; rungateProfile: unknown } };
+    expect(statusAfterReset.desktop.activeMode).toBe("1p");
+    expect(statusAfterReset.desktop.rungateProfile).toBeNull();
+  });
+
+  it("configures Claude Desktop via --gateway and --key, and syncs regenerate across CLI + Desktop", async () => {
+    const { homeDir, env } = await makeEnv();
+    const dir3p = join(homeDir, "Claude-3p");
+
+    // 1. Setup both CLI and Desktop via subscription
+    const bothRes = await runCli(["claude", "--cli", "--desktop", "--api-url", apiUrl], env);
+    expect(bothRes.status).toBe(0);
+    expect(bothRes.stdout).toContain("Claude Code CLI и Claude Desktop (3P)");
+
+    // 2. Regenerate rotates key in both ~/.claude/settings.json and Claude-3p
+    const regenRes = await runCli(["claude", "regenerate", "--api-url", apiUrl], env);
+    expect(regenRes.status).toBe(0);
+    expect(regenRes.stdout).toContain("Desktop 3P");
+
+    const subProfile = JSON.parse(
+      await readFile(
+        join(dir3p, "configLibrary", "72756e67-6174-4cc0-8000-000000000001.json"),
+        "utf8",
+      ),
+    ) as { inferenceGatewayApiKey: string };
+    expect(subProfile.inferenceGatewayApiKey).toBe("sk-rg-cc-rotated-key-654321");
+
+    // 3. Gateway setup on Desktop
+    const gwRes = await runCli(
+      ["claude", "desktop", "--gateway", "--api-url", apiUrl, "--no-open"],
+      env,
+    );
+    expect(gwRes.status).toBe(0);
+    const gwProfile = JSON.parse(
+      await readFile(
+        join(dir3p, "configLibrary", "72756e67-6174-4cc0-8000-000000000002.json"),
+        "utf8",
+      ),
+    ) as { inferenceGatewayBaseUrl: string; inferenceGatewayApiKey: string };
+    expect(gwProfile.inferenceGatewayBaseUrl).toBe("https://api.rungate.ru");
+    expect(gwProfile.inferenceGatewayApiKey).toBe("sk-rg-live-gateway-secret-777");
+
+    // 4. Direct --key setup on Desktop without token
+    const noTokenEnv = await makeEnv(false);
+    const keyRes = await runCli(
+      ["claude", "desktop", "--key", "sk-rg-cc-manual-desktop-999", "--no-open"],
+      noTokenEnv.env,
+    );
+    expect(keyRes.status).toBe(0);
+    const manualProfile = JSON.parse(
+      await readFile(
+        join(
+          noTokenEnv.homeDir,
+          "Claude-3p",
+          "configLibrary",
+          "72756e67-6174-4cc0-8000-000000000003.json",
+        ),
+        "utf8",
+      ),
+    ) as { inferenceGatewayApiKey: string };
+    expect(manualProfile.inferenceGatewayApiKey).toBe("sk-rg-cc-manual-desktop-999");
+  });
+
+  it("warns when claude CLI binary is not in PATH instead of blindly telling user to run `claude`", async () => {
+    const { env } = await makeEnv();
+    const isolatedEnv = {
+      ...env,
+      PATH: "/usr/bin:/bin",
+    };
+
+    const res = await runCli(["claude", "--cli", "--api-url", apiUrl], isolatedEnv);
+    expect(res.status).toBe(0);
+    expect(res.stdout).toContain("не найдена в PATH");
   });
 });
