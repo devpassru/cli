@@ -2,6 +2,7 @@
 import { parseArgs } from "node:util";
 import { c, printError } from "@devpass/cli-core";
 import { ApiError } from "./api.js";
+import { type AntigravityFlags, runAntigravityCommand } from "./commands/antigravity.js";
 import { type ClaudeFlags, runClaudeCommand } from "./commands/claude.js";
 import { runLogin, runLogout, runWhoami } from "./commands/login.js";
 import { type McpFlags, runMcpCommand } from "./commands/mcp.js";
@@ -22,6 +23,10 @@ ${c.bold("Использование:")}
   devpass claude status              Статус CLI, Claude Desktop и 5ч/7д лимиты подписки
   devpass claude reset               Удалить настройки RunGate из ~/.claude/settings.json
   devpass claude regenerate          Перевыпустить ключ подписки и обновить локальный конфиг
+  devpass antigravity [опции]        Запустить Antigravity IDE без refresh_token на диске (OAuth-релей)
+  devpass antigravity push           Выгрузить текущую сессию Antigravity или JSON в RunGate Vault
+  devpass antigravity status         Статус ключа устройства и аккаунтов Antigravity Vault
+  devpass antigravity logout         Удалить ключ устройства и локальный токен Antigravity
   devpass mcp [опции]                Интерактивно подключить @devpass/mcp (Cursor, Claude, Windsurf, Cline, Roo)
   devpass mcp status                 Показать статус MCP-конфигов во всех клиентах
   devpass mcp remove                 Отключить @devpass/mcp в выбранных клиентах
@@ -41,6 +46,14 @@ ${c.bold("Опции команды claude:")}
       --no-onboarding    Не изменять ~/.claude.json (флаг hasCompletedOnboarding)
       --no-statusline    Не добавлять строку лимитов 5ч/7д (statusLine) в settings.json
       --dry-run          Показать результат без изменения локальных файлов
+
+${c.bold("Опции команды antigravity:")}
+  -k, --key <sk-rg-ag-...> Ключ устройства RunGate Antigravity
+      --account <id>       Привязать к конкретному аккаунту Antigravity из Vault
+      --import-token <t>   Одноразовый токен agimp_... для push без devpass login
+      --file <path.json>   Путь к JSON-файлу аккаунтов для команды push
+      --keep-session       Не удалять часовой access_token из state.vscdb после закрытия IDE
+      --ide-path <path>    Путь к исполняемому файлу Antigravity IDE
 
 ${c.bold("Опции команды mcp:")}
   -c, --client <list>    Клиенты через запятую (claude, cursor, windsurf, cline, roo)
@@ -64,8 +77,9 @@ async function runInteractiveLauncher(
   commonFlags: CommonFlags,
   claudeFlags: ClaudeFlags,
   mcpFlags: McpFlags,
+  antigravityFlags: AntigravityFlags,
 ): Promise<void> {
-  type LauncherAction = "claude" | "claude-desktop" | "mcp" | "status" | "help";
+  type LauncherAction = "claude" | "claude-desktop" | "antigravity" | "mcp" | "status" | "help";
   console.log(
     `${c.bold("DevPass CLI")} v${VERSION} — ${c.dim("единая настройка инструментов (devpass.ru)")}\n`,
   );
@@ -82,6 +96,11 @@ async function runInteractiveLauncher(
         value: "claude-desktop",
         label: "Настроить / переключить Claude Desktop (1P ↔ 3P)",
         description: "Подключение RunGate 3P и быстрое переключение с обычным Claude",
+      },
+      {
+        value: "antigravity",
+        label: "Запустить Antigravity IDE через RunGate Vault",
+        description: "Авторефреш через OAuth-релей без refresh_token на диске",
       },
       {
         value: "mcp",
@@ -143,6 +162,9 @@ async function runInteractiveLauncher(
       }
       break;
     }
+    case "antigravity":
+      await runAntigravityCommand([], antigravityFlags);
+      break;
     case "mcp":
       await runMcpCommand(undefined, mcpFlags);
       break;
@@ -182,6 +204,12 @@ async function main(): Promise<void> {
       "no-onboarding": { type: "boolean" },
       "no-statusline": { type: "boolean" },
       "dry-run": { type: "boolean" },
+      account: { type: "string" },
+      "import-token": { type: "string" },
+      file: { type: "string" },
+      "keep-session": { type: "boolean" },
+      "no-inject": { type: "boolean" },
+      "ide-path": { type: "string" },
       client: { type: "string", short: "c" },
       all: { type: "boolean" },
       scope: { type: "string", short: "s" },
@@ -241,11 +269,23 @@ async function main(): Promise<void> {
     dryRun: Boolean(values["dry-run"]),
   };
 
+  const antigravityFlags: AntigravityFlags = {
+    ...commonFlags,
+    key: typeof values.key === "string" ? values.key : undefined,
+    account: typeof values.account === "string" ? values.account : undefined,
+    importToken: typeof values["import-token"] === "string" ? values["import-token"] : undefined,
+    file: typeof values.file === "string" ? values.file : undefined,
+    keepSession: Boolean(values["keep-session"]),
+    noInject: Boolean(values["no-inject"]),
+    idePath: typeof values["ide-path"] === "string" ? values["ide-path"] : undefined,
+    dryRun: Boolean(values["dry-run"]),
+  };
+
   const [cmd, ...rest] = positionals;
 
   if (!cmd) {
     if (isInteractiveTty() && !isJsonMode) {
-      await runInteractiveLauncher(commonFlags, claudeFlags, mcpFlags);
+      await runInteractiveLauncher(commonFlags, claudeFlags, mcpFlags, antigravityFlags);
     } else {
       printHelp();
     }
@@ -260,6 +300,11 @@ async function main(): Promise<void> {
 
     case "claude-desktop":
       await runClaudeCommand(["desktop", ...rest], claudeFlags);
+      break;
+
+    case "antigravity":
+    case "ag":
+      await runAntigravityCommand(rest, antigravityFlags);
       break;
 
     case "mcp":
