@@ -6,7 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import tls from "node:tls";
 import { ensureLocalOAuthCerts, generateLocalOAuthCertPair } from "../src/antigravity-cert.js";
-import { startAntigravityOAuthRelay } from "../src/antigravity-relay.js";
+import {
+  patchLoadCodeAssistPayload,
+  startAntigravityOAuthRelay,
+} from "../src/antigravity-relay.js";
 import {
   ANTIGRAVITY_OAUTH_TOKEN_KEY,
   deleteStateValue,
@@ -338,5 +341,114 @@ describe("devpass antigravity local cert, relay, and state.vscdb", () => {
     expect(getAntigravityCliTokenPath("/tmp/home")).toBe(
       "/tmp/home/.gemini/antigravity-cli/antigravity-oauth-token",
     );
+  });
+
+  it("strips ineligibleTiers and patches currentTier in loadCodeAssist and streams other Cloud Code requests", async () => {
+    expect(
+      patchLoadCodeAssistPayload({
+        cloudaicompanionProject: "proj-123",
+        ineligibleTiers: [{ reasonCode: "INELIGIBLE_REGION", reasonMessage: "Region" }],
+        allowedTiers: [{ id: "free-tier", name: "Free" }],
+      }),
+    ).toEqual({
+      cloudaicompanionProject: "proj-123",
+      allowedTiers: [{ id: "free-tier", name: "Free" }],
+      currentTier: { id: "free-tier", name: "Free" },
+    });
+
+    const pair = generateLocalOAuthCertPair();
+    const relay = await startAntigravityOAuthRelay({
+      apiUrl: "http://127.0.0.1:1",
+      deviceKey: "sk-rg-ag-devicekey123456",
+      leafCertPem: pair.leafCertPem,
+      leafKeyPem: pair.leafKeyPem,
+      fetchFn: async (input) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist") {
+          return new Response(
+            JSON.stringify({
+              cloudaicompanionProject: "aicode-proj-999",
+              ineligibleTiers: [{ reasonCode: "UNSUPPORTED_LOCATION" }],
+              paidTier: { id: "g1-pro-tier", name: "Pro" },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "https://cloudcode-pa.googleapis.com/v1internal:streamGenerateContent") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(Buffer.from('data: {"chunk":1}\n\n', "utf8"));
+              controller.enqueue(Buffer.from('data: {"chunk":2}\n\n', "utf8"));
+              controller.close();
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+
+    const sendCloudCodeRequest = (path: string, body: string) =>
+      new Promise<string>((resolve, reject) => {
+        const tunnel = net.connect(relay.port, "127.0.0.1", () => {
+          tunnel.write(
+            "CONNECT cloudcode-pa.googleapis.com:443 HTTP/1.1\r\nHost: cloudcode-pa.googleapis.com:443\r\n\r\n",
+          );
+        });
+        tunnel.once("data", (chunk) => {
+          const banner = chunk.toString("utf8");
+          if (!banner.includes("200")) {
+            reject(new Error(`Unexpected CONNECT response: ${banner}`));
+            return;
+          }
+          const tlsSock = tls.connect(
+            {
+              socket: tunnel,
+              servername: "cloudcode-pa.googleapis.com",
+              ca: pair.caCertPem,
+              rejectUnauthorized: true,
+              ALPNProtocols: ["http/1.1"],
+            },
+            () => {
+              tlsSock.write(
+                `POST ${path} HTTP/1.1\r\nHost: cloudcode-pa.googleapis.com\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+              );
+            },
+          );
+          let raw = "";
+          tlsSock.on("data", (d) => {
+            raw += d.toString("utf8");
+          });
+          tlsSock.on("end", () => resolve(raw));
+          tlsSock.on("error", reject);
+        });
+        tunnel.on("error", reject);
+      });
+
+    try {
+      const loadResp = await sendCloudCodeRequest(
+        "/v1internal:loadCodeAssist",
+        JSON.stringify({ metadata: { ideType: "ANTIGRAVITY" } }),
+      );
+      expect(loadResp).toContain("200 OK");
+      expect(loadResp).toContain('"cloudaicompanionProject":"aicode-proj-999"');
+      expect(loadResp).toContain('"currentTier":{"id":"g1-pro-tier","name":"Pro"}');
+      expect(loadResp).not.toContain("ineligibleTiers");
+      expect(relay.stats.interceptedLoadCodeAssist).toBe(1);
+
+      const streamResp = await sendCloudCodeRequest(
+        "/v1internal:streamGenerateContent",
+        JSON.stringify({ model: "gemini-2.5-pro" }),
+      );
+      expect(streamResp).toContain("200 OK");
+      expect(streamResp).toContain("Transfer-Encoding: chunked");
+      expect(streamResp).toContain('data: {"chunk":1}');
+      expect(streamResp).toContain('data: {"chunk":2}');
+    } finally {
+      await relay.close();
+    }
   });
 });

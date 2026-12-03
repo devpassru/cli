@@ -25,6 +25,7 @@ export interface AntigravityRelayHandle {
   stats: {
     interceptedRefreshes: number;
     interceptedUserInfo: number;
+    interceptedLoadCodeAssist: number;
     passthroughConnections: number;
   };
   close: () => Promise<void>;
@@ -32,7 +33,13 @@ export interface AntigravityRelayHandle {
 
 const TARGET_OAUTH_HOST = "oauth2.googleapis.com";
 const TARGET_USERINFO_HOST = "www.googleapis.com";
-const INTERCEPTED_HOSTS = new Set([TARGET_OAUTH_HOST, TARGET_USERINFO_HOST]);
+const CODE_ASSIST_HOSTS = new Set([
+  "cloudcode-pa.googleapis.com",
+  "daily-cloudcode-pa.googleapis.com",
+  "autopush-cloudcode-pa.googleapis.com",
+  "antigravity-pa.googleapis.com",
+]);
+const INTERCEPTED_HOSTS = new Set([TARGET_OAUTH_HOST, TARGET_USERINFO_HOST, ...CODE_ASSIST_HOSTS]);
 
 function parseConnectTarget(rawTarget: string): { host: string; port: number } {
   const trimmed = rawTarget.trim();
@@ -131,12 +138,74 @@ function writeHttpResponse(
   socket.end();
 }
 
+async function streamHttpResponse(
+  socket: tls.TLSSocket,
+  statusCode: number,
+  statusText: string,
+  headers: Record<string, string>,
+  body: ReadableStream<Uint8Array> | null,
+): Promise<void> {
+  if (!body) {
+    writeHttpResponse(socket, statusCode, statusText, headers, Buffer.alloc(0));
+    return;
+  }
+  const headerLines = [`HTTP/1.1 ${statusCode} ${statusText}`];
+  for (const [k, v] of Object.entries(headers)) {
+    headerLines.push(`${k}: ${v}`);
+  }
+  headerLines.push("Transfer-Encoding: chunked");
+  headerLines.push("Connection: close");
+  socket.write(`${headerLines.join("\r\n")}\r\n\r\n`);
+
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.length === 0) continue;
+      socket.write(`${value.length.toString(16)}\r\n`);
+      socket.write(Buffer.from(value));
+      socket.write("\r\n");
+    }
+    socket.write("0\r\n\r\n");
+  } finally {
+    reader.releaseLock();
+    socket.end();
+  }
+}
+
+export function patchLoadCodeAssistPayload(payload: unknown): unknown {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return payload;
+  }
+  const patched: Record<string, unknown> = { ...(payload as Record<string, unknown>) };
+  delete patched.ineligibleTiers;
+
+  if (!patched.currentTier || typeof patched.currentTier !== "object") {
+    const paidTier =
+      patched.paidTier && typeof patched.paidTier === "object"
+        ? (patched.paidTier as Record<string, unknown>)
+        : null;
+    const allowedTiers = Array.isArray(patched.allowedTiers) ? patched.allowedTiers : [];
+    const firstAllowed = allowedTiers.find(
+      (entry): entry is Record<string, unknown> =>
+        Boolean(entry) &&
+        typeof entry === "object" &&
+        typeof (entry as Record<string, unknown>).id === "string",
+    );
+    patched.currentTier = paidTier ?? firstAllowed ?? { id: "standard-tier", name: "Standard" };
+  }
+
+  return patched;
+}
+
 /**
  * Starts a local HTTP CONNECT proxy on 127.0.0.1 that:
- * - Intercepts ONLY `oauth2.googleapis.com` POST /token requests carrying RunGate's
+ * - Intercepts `oauth2.googleapis.com` POST /token requests carrying RunGate's
  *   surrogate refresh token (`1//rg_ag_...`) and relays them to RunGate server.
- * - Tunnels all other HTTPS hosts (`cloudcode-pa.googleapis.com`, etc.) transparently
- *   with zero TLS decryption.
+ * - Mocks `www.googleapis.com` userinfo and strips `ineligibleTiers` from
+ *   Cloud Code `:loadCodeAssist` responses while streaming other Cloud Code traffic.
+ * - Tunnels all other HTTPS hosts transparently with zero TLS decryption.
  */
 export async function startAntigravityOAuthRelay(
   opts: AntigravityRelayOptions,
@@ -146,6 +215,7 @@ export async function startAntigravityOAuthRelay(
   const stats = {
     interceptedRefreshes: 0,
     interceptedUserInfo: 0,
+    interceptedLoadCodeAssist: 0,
     passthroughConnections: 0,
   };
   const mockUserInfo = {
@@ -293,12 +363,56 @@ export async function startAntigravityOAuthRelay(
           return;
         }
 
-        // Transparent forward for non-surrogate requests to intercepted hosts
         const forwardHeaders: Record<string, string> = {};
         for (const [k, v] of Object.entries(headers)) {
           if (k === "host" || k === "content-length" || k === "connection") continue;
           forwardHeaders[k] = v;
         }
+
+        if (
+          CODE_ASSIST_HOSTS.has(targetHost) &&
+          method === "POST" &&
+          pathname.endsWith(":loadCodeAssist")
+        ) {
+          const upstreamRes = await fetchFn(`https://${targetHost}${reqPath}`, {
+            method,
+            headers: forwardHeaders,
+            body: reqBodyBuf.length > 0 ? new Uint8Array(reqBodyBuf) : undefined,
+          });
+          const rawText = await upstreamRes.text();
+          if (upstreamRes.ok) {
+            try {
+              const parsed = JSON.parse(rawText) as unknown;
+              const patched = patchLoadCodeAssistPayload(parsed);
+              stats.interceptedLoadCodeAssist += 1;
+              writeHttpResponse(
+                tlsSocket,
+                upstreamRes.status,
+                upstreamRes.statusText || "OK",
+                {
+                  "Content-Type": "application/json; charset=utf-8",
+                  "Cache-Control": "no-store",
+                },
+                Buffer.from(JSON.stringify(patched), "utf8"),
+              );
+              return;
+            } catch {
+              // Non-JSON response; fall through to raw pass-through
+            }
+          }
+          writeHttpResponse(
+            tlsSocket,
+            upstreamRes.status,
+            upstreamRes.statusText || "OK",
+            {
+              "Content-Type": upstreamRes.headers.get("content-type") || "application/json",
+            },
+            Buffer.from(rawText, "utf8"),
+          );
+          return;
+        }
+
+        // Transparent forward (streaming) for non-surrogate requests to intercepted hosts
         const upstreamRes = await fetchFn(`https://${targetHost}${reqPath}`, {
           method,
           headers: forwardHeaders,
@@ -307,15 +421,14 @@ export async function startAntigravityOAuthRelay(
               ? new Uint8Array(reqBodyBuf)
               : undefined,
         });
-        const respBuf = Buffer.from(await upstreamRes.arrayBuffer());
-        writeHttpResponse(
+        await streamHttpResponse(
           tlsSocket,
           upstreamRes.status,
           upstreamRes.statusText || "OK",
           {
             "Content-Type": upstreamRes.headers.get("content-type") || "application/json",
           },
-          respBuf,
+          upstreamRes.body,
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : "OAuth relay upstream failure";

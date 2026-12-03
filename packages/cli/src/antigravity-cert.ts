@@ -11,6 +11,15 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import tls from "node:tls";
 
+export const LEAF_CERT_SAN_HOSTS = [
+  "oauth2.googleapis.com",
+  "www.googleapis.com",
+  "cloudcode-pa.googleapis.com",
+  "daily-cloudcode-pa.googleapis.com",
+  "autopush-cloudcode-pa.googleapis.com",
+  "antigravity-pa.googleapis.com",
+] as const;
+
 export interface LocalOAuthCertBundle {
   dir: string;
   caCertPath: string;
@@ -252,14 +261,11 @@ export function generateLocalOAuthCertPair(): {
       derExtension("2.5.29.15", true, derBitString(Buffer.from([0xa0]), 5)),
       // extKeyUsage (2.5.29.37): id-kp-serverAuth (1.3.6.1.5.5.7.3.1)
       derExtension("2.5.29.37", false, derSequence([derOid("1.3.6.1.5.5.7.3.1")])),
-      // subjectAltName (2.5.29.17): dNSName [2] "oauth2.googleapis.com", "www.googleapis.com"
+      // subjectAltName (2.5.29.17): dNSName [2] for all intercepted Google/Antigravity hosts
       derExtension(
         "2.5.29.17",
         false,
-        derSequence([
-          derTlv(0x82, Buffer.from("oauth2.googleapis.com", "ascii")),
-          derTlv(0x82, Buffer.from("www.googleapis.com", "ascii")),
-        ]),
+        derSequence(LEAF_CERT_SAN_HOSTS.map((host) => derTlv(0x82, Buffer.from(host, "ascii")))),
       ),
       derExtension("2.5.29.14", false, derOctetString(leafSki)),
     ],
@@ -318,8 +324,7 @@ export async function ensureLocalOAuthCerts(
     ]);
     try {
       const san = new X509Certificate(leafCertPem).subjectAltName ?? "";
-      reuseExisting =
-        san.includes("DNS:oauth2.googleapis.com") && san.includes("DNS:www.googleapis.com");
+      reuseExisting = LEAF_CERT_SAN_HOSTS.every((host) => san.includes(`DNS:${host}`));
     } catch {
       reuseExisting = false;
     }
