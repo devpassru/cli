@@ -1,6 +1,6 @@
 {
   "name": "devpass",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Официальный единый CLI экосистемы DevPass (devpass.ru) — вход и быстрая настройка Claude Code и сервисов RunGate",
   "license": "MIT",
   "type": "module",

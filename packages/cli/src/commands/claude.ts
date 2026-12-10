@@ -263,7 +263,33 @@ async function printPostSetupDetails(params: {
     }
   }
 
-  if (desktopResult && flags.open && !flags.dryRun) {
+  let shouldOpenDesktop = Boolean(flags.open);
+  if (
+    desktopResult &&
+    !shouldOpenDesktop &&
+    !flags.dryRun &&
+    !flags.json &&
+    !flags.yes &&
+    isInteractiveTty()
+  ) {
+    const launchChoice = await promptSelect<"open" | "later">({
+      title: "Запустить (или перезапустить) Claude Desktop сейчас?",
+      choices: [
+        {
+          value: "open",
+          label: "Да, открыть Claude Desktop в режиме RunGate 3P",
+          description: "перезапустит приложение, чтобы сразу подхватить профиль и MCP",
+        },
+        {
+          value: "later",
+          label: "Нет, открою позже вручную",
+        },
+      ],
+    });
+    shouldOpenDesktop = launchChoice === "open";
+  }
+
+  if (desktopResult && shouldOpenDesktop && !flags.dryRun) {
     const launchRes = await relaunchClaudeDesktop({ appPath: targets.desktopInfo.appPath });
     if (launchRes.launched) {
       console.log(
