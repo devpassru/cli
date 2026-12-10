@@ -259,9 +259,7 @@ async function printPostSetupDetails(params: {
     );
     console.log(`  Профиль:    ${c.dim(desktopResult.profilePath)}`);
     if (desktopResult.mcpServersConfigured && desktopResult.mcpServersConfigured.length > 0) {
-      console.log(
-        `  MCP 3P:     ${c.green(desktopResult.mcpServersConfigured.join(", "))}`,
-      );
+      console.log(`  MCP 3P:     ${c.green(desktopResult.mcpServersConfigured.join(", "))}`);
     }
   }
 
