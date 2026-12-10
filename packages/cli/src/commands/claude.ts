@@ -205,7 +205,7 @@ async function applyTargets(params: {
         },
         {
           value: "filesystem",
-          label: "Доступ к файлам на ПК (Desktop, Documents, Downloads)",
+          label: "Доступ к файлам на ПК (домашняя папка ~)",
           description: "локальный @modelcontextprotocol/server-filesystem",
           checked: false,
         },

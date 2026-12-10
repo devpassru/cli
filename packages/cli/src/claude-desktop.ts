@@ -404,9 +404,7 @@ export async function applyClaudeDesktopConfig(
 
     if (shouldUpdateFsMcp) {
       const dirs =
-        params.filesystemDirs && params.filesystemDirs.length > 0
-          ? params.filesystemDirs
-          : [join(home, "Desktop"), join(home, "Documents"), join(home, "Downloads")];
+        params.filesystemDirs && params.filesystemDirs.length > 0 ? params.filesystemDirs : [home];
       existingMcpServers.filesystem = {
         command: npxBin,
         args: ["-y", "@modelcontextprotocol/server-filesystem", ...dirs],
