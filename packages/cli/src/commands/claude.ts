@@ -26,7 +26,7 @@ import {
 } from "../claude-settings.js";
 import { DEFAULT_GATEWAY_BASE_URL, resolveAuthToken, resolveRungateApiUrl } from "../config.js";
 import { type CommonFlags, ensureAuthenticatedClient } from "../context.js";
-import { isInteractiveTty, promptSelect } from "../prompts.js";
+import { isInteractiveTty, promptMultiSelect, promptSelect } from "../prompts.js";
 
 const DEFAULT_SUBSCRIPTION_PROXY_URL = "https://app.rungate.ru/api/claude-code/proxy";
 const CLAUDE_CODE_PAGE_URL = "https://app.rungate.ru/claude-code";
@@ -191,6 +191,32 @@ async function applyTargets(params: {
       })
     : null;
 
+  let enableWebMcp = true;
+  let enableFilesystemMcp = false;
+  if (params.targets.desktop && isInteractiveTty() && !params.flags.json && !params.flags.yes) {
+    const selectedMcp = await promptMultiSelect<"web" | "filesystem">({
+      title: "Дополнительные возможности для Claude Desktop (3P) через MCP:",
+      choices: [
+        {
+          value: "web",
+          label: "Поиск в интернете и чтение сайтов (RunGate Web MCP)",
+          description: "бесплатно через сервер RunGate, без сторонних ключей",
+          checked: true,
+        },
+        {
+          value: "filesystem",
+          label: "Доступ к файлам на ПК (Desktop, Documents, Downloads)",
+          description: "локальный @modelcontextprotocol/server-filesystem",
+          checked: false,
+        },
+      ],
+    });
+    if (selectedMcp) {
+      enableWebMcp = selectedMcp.includes("web");
+      enableFilesystemMcp = selectedMcp.includes("filesystem");
+    }
+  }
+
   const desktopResult = params.targets.desktop
     ? await applyClaudeDesktopConfig({
         baseUrl: params.baseUrl,
@@ -198,6 +224,8 @@ async function applyTargets(params: {
         mode: params.desktopMode,
         activate: true,
         dryRun: params.flags.dryRun,
+        enableWebMcp,
+        enableFilesystemMcp,
       })
     : null;
 
@@ -230,6 +258,11 @@ async function printPostSetupDetails(params: {
       `  Desktop 3P: ${c.dim(desktopResult.configPath)} (${c.cyan(desktopResult.profileName)})`,
     );
     console.log(`  Профиль:    ${c.dim(desktopResult.profilePath)}`);
+    if (desktopResult.mcpServersConfigured && desktopResult.mcpServersConfigured.length > 0) {
+      console.log(
+        `  MCP 3P:     ${c.green(desktopResult.mcpServersConfigured.join(", "))}`,
+      );
+    }
   }
 
   if (desktopResult && flags.open && !flags.dryRun) {

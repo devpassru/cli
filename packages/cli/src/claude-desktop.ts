@@ -291,6 +291,9 @@ export interface ApplyClaudeDesktopConfigParams extends ClaudeDesktopPathOptions
   mode: ClaudeDesktopProfileMode;
   activate?: boolean;
   dryRun?: boolean;
+  enableWebMcp?: boolean;
+  enableFilesystemMcp?: boolean;
+  filesystemDirs?: string[];
 }
 
 export interface ApplyClaudeDesktopConfigResult {
@@ -302,6 +305,15 @@ export interface ApplyClaudeDesktopConfigResult {
   profileName: string;
   baseUrl: string;
   deploymentMode: "3p" | "1p";
+  mcpServersConfigured?: string[];
+}
+
+function deriveWebMcpUrl(baseUrl: string): string {
+  try {
+    return new URL("/api/mcp/web", baseUrl).toString();
+  } catch {
+    return "https://app.rungate.ru/api/mcp/web";
+  }
 }
 
 export async function applyClaudeDesktopConfig(
@@ -361,6 +373,50 @@ export async function applyClaudeDesktopConfig(
     deploymentMode: nextDeploymentMode,
   };
 
+  const existingMcpServers = isPlainRecord(desktopConfig.mcpServers)
+    ? { ...desktopConfig.mcpServers }
+    : {};
+  const shouldUpdateWebMcp =
+    params.enableWebMcp === true ||
+    (params.enableWebMcp === undefined && isPlainRecord(existingMcpServers["rungate-web"]));
+  const shouldUpdateFsMcp = params.enableFilesystemMcp === true;
+  const mcpServersConfigured: string[] = [];
+
+  if (shouldUpdateWebMcp || shouldUpdateFsMcp) {
+    const home = getEffectiveHome(params);
+    const platform = getEffectivePlatform(params);
+    const env = getEffectiveEnv(params);
+    const npxBin = (await findBinaryInPath(["npx"], env, platform)) || "npx";
+
+    if (shouldUpdateWebMcp) {
+      existingMcpServers["rungate-web"] = {
+        command: npxBin,
+        args: [
+          "-y",
+          "mcp-remote",
+          deriveWebMcpUrl(baseUrl),
+          "--header",
+          `Authorization: Bearer ${apiKey}`,
+        ],
+      };
+      mcpServersConfigured.push("rungate-web");
+    }
+
+    if (shouldUpdateFsMcp) {
+      const dirs =
+        params.filesystemDirs && params.filesystemDirs.length > 0
+          ? params.filesystemDirs
+          : [join(home, "Desktop"), join(home, "Documents"), join(home, "Downloads")];
+      existingMcpServers.filesystem = {
+        command: npxBin,
+        args: ["-y", "@modelcontextprotocol/server-filesystem", ...dirs],
+      };
+      mcpServersConfigured.push("filesystem");
+    }
+
+    nextDesktopConfig.mcpServers = existingMcpServers;
+  }
+
   if (!params.dryRun) {
     await writeJsonObject(profilePath, profileData);
     await writeJsonObject(metaPath, nextMeta);
@@ -376,6 +432,7 @@ export async function applyClaudeDesktopConfig(
     profileName: profile.name,
     baseUrl,
     deploymentMode: nextDeploymentMode,
+    ...(mcpServersConfigured.length > 0 ? { mcpServersConfigured } : {}),
   };
 }
 
